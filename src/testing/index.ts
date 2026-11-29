@@ -2933,6 +2933,24 @@ const EMPTY_DIRECTORY: MockDirectorySource = {
   freeBusy: () => [],
 };
 
+/**
+ * One database on its own, outside a mock session: Automerge-backed like Haven's,
+ * with attachments in memory. Behind `mindoodb-app-sdk/memory` (createMemoryDatabase).
+ */
+export function createStandaloneMemoryDatabase(info: MindooDBAppDatabaseInfo): MindooDBAppDatabase {
+  let created: ReturnType<typeof createDatabaseHandle> | null = null;
+  const peers: MockDatabasePeers = {
+    getDocuments: (databaseId) => (databaseId === info.id ? created?.documents : undefined),
+    refreshAllLiveQueries: () => created?.notifyLiveQueries(),
+    documentsChanged: () => {},
+  };
+  created = createDatabaseHandle(
+    { info, automerge: true, methods: { attachments: createFamilyMemberAttachments() } },
+    peers,
+  );
+  return created.handle;
+}
+
 function createDatabaseHandle(
   definition: MockMindooDBAppDatabaseDefinition,
   peers: MockDatabasePeers,
