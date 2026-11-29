@@ -658,6 +658,40 @@ session.onIncomingContent(async (content) => {
 
 Register the handler once, early. Haven waits for it before delivering, so a launch started for a delivery receives it as soon as the handler exists. `item.path` is relative (`assets/logo.png` inside a shared folder) and never absolute. What the app does with the content is up to the app. The returned `status` and `message` are shown to the user; a throwing handler counts as `rejected`. In tests, `createMockMindooDBAppSession().emitIncomingContent({ acceptId, items })` plays Haven's part.
 
+### Sending content to other apps
+
+"Send to Chat", "Attach to a contact": an app hands content to another app with `session.apps`. What it sends has the shape of a drag: text **offers** (alternatives of the same thing, e.g. `text/markdown`, `text/plain`, `text/uri-list`, `application/x-mindoo-document`) and **files**. The target receives it like any other incoming content, through `session.onIncomingContent` and the `accepts` entries of its `haven-app.json`, so an app that takes dropped or shared files takes sent ones too.
+
+```ts
+// Which apps take a Word document and a link? (from their manifests, running or not)
+const targets = await session.apps.targets({
+  types: ["text/uri-list", "application/x-mindoo-document"],
+  files: [{ type: DOCX_MIME }],
+});
+// → [{ targetId, appId: "mindoodb-app-chat", label: "Mindoo Chat", action: "Put in a chat message (draft)", running, sameTenant, … }]
+
+const { url } = await session.links.create({ databaseId: "docs", docId, title });
+const result = await session.apps.send({
+  targetId: targets[0]?.targetId, // without it Haven shows its "send to app" picker
+  offers: [
+    { type: "text/uri-list", data: url },
+    { type: "application/x-mindoo-document", data: JSON.stringify({ url, appId, databaseId: "docs", docId, title }) },
+  ],
+  files: [{ name: `${title}.docx`, type: DOCX_MIME, read: () => exportDocx(docId) }],
+  source: { databaseId: "docs", docId },
+});
+// result.status: "accepted" | "partial" | "rejected" | "cancelled" (picker closed) | "unavailable"
+// result.reply: what the target answered, e.g. a link to the chat draft
+```
+
+- **Discovery**: `targets()` lists one entry per app and `accepts` entry that takes the content: an app qualifies when one of its entry's patterns matches one of the offers, and every file. Running apps and the sender's own tenant come first; `blocker` marks apps that take the types but not this content (`multiple`, `size`, `folders`). Show them in a "Send to…" menu, or send without `targetId` and let the user pick in Haven's picker.
+- **Readiness**: Haven starts the target if it is not running and delivers only once the target registered its `onIncomingContent` handler. A target that never does is `unavailable`.
+- **Files** are read when `send()` is called: Haven keeps the bytes until the target took them, so the sender may close meanwhile. Limits: 16 offers of 1 MB, 20 files, 200 MB together.
+- **On the target side**, `content.source` is `"app"`, `content.offers` holds all offers by type (as a drop's `items`), and `content.items` the files plus the first offer the `accepts` entry takes as a text or url item, so handlers written for shared content work unchanged. `content.from` names the sender (`appId`, `label`, `tenantId`, and the `databaseId`/`docId` it passed), filled in by Haven.
+- **Replies**: the handler may return `reply: [{ type, data }]` (up to 8 offers of 64 KB), e.g. a link to the draft it made. The sender gets it in `result.reply`.
+- `application/x-mindoo-document` is a JSON `MindooDBAppDocumentReference` (`url`, `appId`, `databaseId`, `docId`, `title?`, `type?`); `parseMindooDBAppDocumentReference(data)` reads it safely. Offer it in drags too.
+- In tests, `mock.apps.setTargets()`, `mock.apps.sent()` and `mock.apps.answerSend()` play Haven's side of sending; over the bridge (`createFakeBridgeHost`, the browser test host) `host.incoming.emit({ acceptId, items, offers, from })` delivers content once the app subscribed and resolves with its answer, `reply` included.
+
 ### Quick actions (iOS Shortcuts, Action Button, Siri)
 
 An app can offer a few actions that run from outside Haven. In Haven's iOS app they appear in Shortcuts as "Run Haven action", so the user can put "Start timer" or "New task" on the iPhone's Action Button, ask Siri, or build their own shortcut around it. Declare them in `haven-app.json`:

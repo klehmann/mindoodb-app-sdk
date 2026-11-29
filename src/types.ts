@@ -1891,7 +1891,47 @@ export type MindooDBAppIncomingSource =
   | "files-folder"
   | "shortcut"
   | "drop"
-  | "picker";
+  | "picker"
+  | "app";
+
+/**
+ * The app that sent the content (`source: "app"`, {@link MindooDBAppSendApi.send}).
+ * Haven fills it in; the sender cannot choose it.
+ */
+export interface MindooDBAppIncomingSender {
+  appId: string;
+  /** The sending app's name, as the user knows it. */
+  label: string;
+  tenantId?: string;
+  /** The document the content came from, when the sender named it. */
+  databaseId?: string;
+  docId?: string;
+}
+
+/**
+ * One typed text representation of what is sent or dragged. Several offers of one
+ * send are alternatives of the same thing (`text/markdown`, `text/plain`, a link):
+ * the target picks the one it understands best. Same shape as {@link MindooDBAppDragOffer}.
+ */
+export interface MindooDBAppContentOffer {
+  type: string;
+  data: string;
+}
+
+/**
+ * `application/x-mindoo-document`: a document of a Haven app, as JSON. Offer it in a
+ * drag or a send next to `text/uri-list`, so targets can link or open the document.
+ */
+export interface MindooDBAppDocumentReference {
+  /** Haven link that opens the document (`session.links.create`). */
+  url: string;
+  appId: string;
+  databaseId: string;
+  docId: string;
+  title?: string;
+  /** MIME type of the document as a file, e.g. `application/vnd.openxmlformats-officedocument.wordprocessingml.document`. */
+  type?: string;
+}
 
 /** One file, text or link in a delivery, without its bytes. */
 export interface MindooDBAppIncomingItemInfo {
@@ -1917,6 +1957,14 @@ export interface MindooDBAppIncomingContentInfo {
   acceptId: string;
   source: MindooDBAppIncomingSource;
   items: MindooDBAppIncomingItemInfo[];
+  /**
+   * Content another app sent: all its text representations by type, as a drop
+   * hands them over (`text/markdown`, `text/uri-list`, `application/x-mindoo-document`, …).
+   * `items` holds one of them as a text or url item, the first the accepts entry takes.
+   */
+  offers?: Record<string, string>;
+  /** The sending app (`source: "app"`). */
+  from?: MindooDBAppIncomingSender;
 }
 
 /** An item as the app's handler sees it. */
@@ -1933,6 +1981,10 @@ export interface MindooDBAppIncomingContent {
   acceptId: string;
   source: MindooDBAppIncomingSource;
   items: MindooDBAppIncomingItem[];
+  /** See {@link MindooDBAppIncomingContentInfo.offers}. */
+  offers?: Record<string, string>;
+  /** See {@link MindooDBAppIncomingContentInfo.from}. */
+  from?: MindooDBAppIncomingSender;
 }
 
 /** The handler's answer; Haven shows it to the user and clears the queue. */
@@ -1940,6 +1992,105 @@ export interface MindooDBAppIncomingResult {
   status: "accepted" | "partial" | "rejected";
   /** Short text for the user, e.g. "3 attachments added". */
   message?: string;
+  /**
+   * An answer for the sending app (content an app sent): what became of it, e.g.
+   * a link to the draft or message. At most {@link MINDOODB_APP_SEND_MAX_REPLY_OFFERS}
+   * offers of {@link MINDOODB_APP_SEND_MAX_REPLY_BYTES} each. Ignored for other sources.
+   */
+  reply?: MindooDBAppContentOffer[];
+}
+
+/** Most reply offers Haven passes back to a sender. */
+export const MINDOODB_APP_SEND_MAX_REPLY_OFFERS = 8;
+/** Largest reply offer, in UTF-8 bytes. */
+export const MINDOODB_APP_SEND_MAX_REPLY_BYTES = 64 * 1024;
+/** Most offers one send carries. */
+export const MINDOODB_APP_SEND_MAX_OFFERS = 16;
+/** Largest offer of a send, in UTF-8 bytes. */
+export const MINDOODB_APP_SEND_MAX_OFFER_BYTES = 1024 * 1024;
+/** Most files one send carries. */
+export const MINDOODB_APP_SEND_MAX_FILES = 20;
+/** All files of one send together, in bytes. */
+export const MINDOODB_APP_SEND_MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+
+/** What {@link MindooDBAppSendApi.targets} asks about. */
+export interface MindooDBAppSendTargetQuery {
+  /** Types of the offers (alternatives: an app that takes one of them qualifies). */
+  types?: string[];
+  /** The files, by type (and size, for `maxBytes`): an app must take every one. */
+  files?: Array<{ type: string; name?: string; size?: number }>;
+}
+
+/** An app (one `accepts` entry of it) that can receive what is sent. */
+export interface MindooDBAppSendTarget {
+  /** Pass to {@link MindooDBAppSendApi.send} to send to this app directly. */
+  targetId: string;
+  appId: string;
+  /** The app's name. */
+  label: string;
+  /** What the app does with it, in the user's language (the accepts entry's label). */
+  action: string;
+  acceptId: string;
+  /** Tenant of this installation, and whether it is the sender's own. */
+  tenantId?: string;
+  tenantLabel?: string;
+  sameTenant: boolean;
+  /** The app runs already. */
+  running: boolean;
+  /** It is the sending app itself (another accepts entry of it). */
+  self: boolean;
+  /** Set when the app takes the types but not this content: too many items, too large, folders. */
+  blocker?: "multiple" | "size" | "folders";
+}
+
+/** What to send, in the shape of a drag: text offers (alternatives) and files. */
+export interface MindooDBAppSendInput {
+  offers?: MindooDBAppContentOffer[];
+  /** Read when the send starts; Haven keeps the bytes until the target took them. */
+  files?: Array<{
+    type: string;
+    name: string;
+    read: () => Blob | ArrayBuffer | Uint8Array | Promise<Blob | ArrayBuffer | Uint8Array>;
+  }>;
+  /**
+   * A target from {@link MindooDBAppSendApi.targets}. Without it Haven shows its
+   * "send to app" picker and the user chooses.
+   */
+  targetId?: string;
+  /** The document the content comes from, passed on to the target as `from`. */
+  source?: { databaseId: string; docId: string };
+}
+
+/**
+ * What became of a send. `cancelled`: the user closed the picker. `unavailable`:
+ * the target could not be started or never got ready to receive.
+ */
+export interface MindooDBAppSendResult {
+  status: "accepted" | "partial" | "rejected" | "cancelled" | "unavailable";
+  /** The app that answered. */
+  target?: { appId: string; label: string };
+  /** The target's short text for the user. */
+  message?: string;
+  /** The target's answer (see {@link MindooDBAppIncomingResult.reply}). */
+  reply?: MindooDBAppContentOffer[];
+}
+
+/**
+ * Sending content to another app: "Send to Chat", "Attach to a CRM contact". The
+ * same content as a drag (text offers and files), delivered through the target's
+ * `session.onIncomingContent` with `source: "app"`, `offers` and `from`.
+ *
+ * Haven starts the target if it is not running and hands the content over only once
+ * the target registered its handler (it is ready to receive).
+ */
+export interface MindooDBAppSendApi {
+  /**
+   * Apps whose `accepts` entries take this content, so the app can offer them
+   * itself ("Send to Mindoo Chat"). Running apps and the sender's tenant come first.
+   */
+  targets(query: MindooDBAppSendTargetQuery): Promise<MindooDBAppSendTarget[]>;
+  /** Sends to `targetId`, or lets the user pick the app in Haven's picker. */
+  send(input: MindooDBAppSendInput): Promise<MindooDBAppSendResult>;
 }
 
 export type MindooDBAppIncomingContentHandler = (
@@ -3835,6 +3986,8 @@ export interface MindooDBAppDragDropEvent {
   items: Record<string, string>;
   /** Offered files this launch accepts; read the ones it wants with `read()`. */
   files: MindooDBAppDroppedFile[];
+  /** The app the drag came from (Haven fills it in; absent on older Havens and for the app's own drags). */
+  from?: MindooDBAppIncomingSender;
 }
 
 /**
@@ -3921,6 +4074,8 @@ export interface MindooDBAppBridgeDragDropMessage {
   /** Names this drop for `drag.readFile`; missing from Havens without file drags. */
   dropId?: string;
   files?: MindooDBAppDragFileDescriptor[];
+  /** The app the drag came from. */
+  from?: MindooDBAppIncomingSender;
 }
 
 /** Host → source: a target asked for one of the files the drag offered. */
@@ -6266,6 +6421,8 @@ export interface MindooDBAppSession {
   actions: MindooDBAppActionsApi;
   /** Links to the app's documents that open in Haven. See {@link MindooDBAppLinksApi}. */
   links: MindooDBAppLinksApi;
+  /** Content sent to other apps ("Send to Chat"). See {@link MindooDBAppSendApi}. */
+  apps: MindooDBAppSendApi;
   /** Ephemeral messages per database ("is typing", presence). See {@link MindooDBAppLiveApi}. */
   live: MindooDBAppLiveApi;
   /** Files handed directly to another person's device, never stored. See {@link MindooDBAppTransferApi}. */

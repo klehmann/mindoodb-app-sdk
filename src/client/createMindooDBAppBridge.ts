@@ -41,6 +41,7 @@ import { parseMindooDBFormulaBooleanExpression } from "mindoodb-view-language";
 import { MindooDBAppAgentApiImpl } from "./agentTools";
 import { MindooDBAppEmbedsClient } from "./embeds";
 import { MindooDBAppIncomingApiImpl } from "./incomingContent";
+import { MindooDBAppSendApiImpl } from "./sendToApp";
 import { MindooDBAppFilesApiImpl } from "./files";
 import { MindooDBAppPdfApiImpl } from "./pdf";
 import { MindooDBAppAccountsApiImpl } from "./accounts";
@@ -1953,6 +1954,7 @@ class MindooDBAppDragApiImpl implements MindooDBAppDragApi {
               return new Blob([result.bytes], { type: result.type || file.type });
             },
           })),
+          ...(message.from ? { from: { ...message.from } } : {}),
         });
       }
     });
@@ -2087,6 +2089,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
   public readonly foreignContent: MindooDBAppForeignContentClient;
   public readonly actions: MindooDBAppActionsApiImpl;
   public readonly links: MindooDBAppLinksApiImpl;
+  public readonly apps: MindooDBAppSendApiImpl;
   public readonly live: MindooDBAppLiveApiImpl;
   public readonly transfer: MindooDBAppTransferApiImpl;
   public readonly localFiles: MindooDBAppLocalFilesApiImpl;
@@ -2126,6 +2129,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
     this.foreignContent = new MindooDBAppForeignContentClient(this.rpc);
     this.actions = new MindooDBAppActionsApiImpl(this.rpc);
     this.links = new MindooDBAppLinksApiImpl(this.rpc);
+    this.apps = new MindooDBAppSendApiImpl(this.rpc);
     this.live = new MindooDBAppLiveApiImpl(this.rpc);
     this.transfer = new MindooDBAppTransferApiImpl(this.rpc);
     this.localFiles = new MindooDBAppLocalFilesApiImpl(this.rpc);
