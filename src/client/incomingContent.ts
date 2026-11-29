@@ -1,3 +1,8 @@
+import {
+  MINDOODB_APP_SEND_MAX_REPLY_BYTES,
+  MINDOODB_APP_SEND_MAX_REPLY_OFFERS,
+  type MindooDBAppContentOffer,
+} from "../types";
 import type {
   MindooDBAppBridgeIncomingContentMessage,
   MindooDBAppBridgePortMessage,
@@ -28,6 +33,22 @@ function toArrayBuffer(value: unknown): ArrayBuffer {
     return view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength) as ArrayBuffer;
   }
   throw new Error("Haven answered incoming.read without bytes.");
+}
+
+/** The reply offers Haven passes back to a sender: well-formed, within the limits. */
+export function replyOffers(reply: readonly MindooDBAppContentOffer[]): MindooDBAppContentOffer[] {
+  const encoder = new TextEncoder();
+  return reply
+    .filter(
+      (offer) =>
+        offer &&
+        typeof offer.type === "string" &&
+        offer.type.includes("/") &&
+        typeof offer.data === "string" &&
+        encoder.encode(offer.data).byteLength <= MINDOODB_APP_SEND_MAX_REPLY_BYTES,
+    )
+    .slice(0, MINDOODB_APP_SEND_MAX_REPLY_OFFERS)
+    .map((offer) => ({ type: offer.type.toLowerCase(), data: offer.data }));
 }
 
 /**
@@ -91,6 +112,8 @@ export class MindooDBAppIncomingApiImpl {
       acceptId: info.acceptId,
       source: info.source,
       items: info.items.map((item) => this.toItem(info.deliveryId, item)),
+      ...(info.offers ? { offers: { ...info.offers } } : {}),
+      ...(info.from ? { from: { ...info.from } } : {}),
     };
     let result: MindooDBAppIncomingResult;
     try {
@@ -103,6 +126,7 @@ export class MindooDBAppIncomingApiImpl {
         deliveryId: info.deliveryId,
         status: result.status,
         message: typeof result.message === "string" ? result.message.slice(0, 500) : undefined,
+        ...(info.source === "app" && Array.isArray(result.reply) ? { reply: replyOffers(result.reply) } : {}),
       })
       .catch((error: unknown) => {
         console.warn("[mindoodb-app-sdk] Could not report an incoming content result.", error);

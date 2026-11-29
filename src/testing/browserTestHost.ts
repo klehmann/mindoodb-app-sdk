@@ -24,6 +24,7 @@ import { mountTwoUserTestHost, type TestHostUser } from "./twoUserTestHost";
 import type { MockAgentCall, MockAgentHostController } from "./mockAgentTools";
 import type { MockDragHostController } from "./mockDragHost";
 import type { MockLinksController } from "./mockLinks";
+import type { MockIncomingBridgeController, MockSendAppsController } from "./mockSendApps";
 
 /**
  * A stand-in Haven for a real browser: the app runs in an iframe, exactly as Haven frames
@@ -103,6 +104,13 @@ export interface BrowserTestHost {
    * to hand it one as if the user opened it in Haven.
    */
   links: MockLinksController;
+  /** `session.apps` (same as `host.apps`): targets the app may send to, and what it sent. */
+  apps: MockSendAppsController;
+  /**
+   * Content handed to the app as Haven does (same as `host.incoming`): files, texts,
+   * links, or what another app sent (`offers`, `from`); resolves with the app's answer.
+   */
+  incoming: MockIncomingBridgeController;
   /**
    * Decides the outcome of the app's next `attachments.scan()`: a file to "scan", or
    * `null` to act as if the user cancelled. Later scans follow {@link setScanMode}.
@@ -504,6 +512,8 @@ export function createBrowserTestHost(options: CreateBrowserTestHostOptions): Br
     agent: host.agent,
     drag: host.drag,
     links: host.links,
+    apps: host.apps,
+    incoming: host.incoming,
     setNextScan(scan) {
       nextScan = scan;
     },

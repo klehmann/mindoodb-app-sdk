@@ -65,6 +65,7 @@ import type {
   MindooDBAppActionInvokedHandler,
   MindooDBAppIncomingItem,
   MindooDBAppIncomingResult,
+  MindooDBAppIncomingSender,
   MindooDBAppIncomingSource,
   MindooDBAppAttachmentApi,
   MindooDBAppAttachmentInfo,
@@ -177,6 +178,7 @@ import { assertValidMindooDBCreateIds } from "../documentIds";
 import { guardDatabase, MockForbiddenError } from "./capabilityGuard";
 import { configuredViewDefinition } from "./configuredViews";
 import { createMockAgentHost, type MockAgentHostController, type MockAgentHostOptions } from "./mockAgentTools";
+import { createMockIncomingBridge, createMockSendApps, type MockIncomingBridgeController, type MockSendAppsController } from "./mockSendApps";
 import { createMockLinks, type MockLinksController } from "./mockLinks";
 import { createMockInk, type MockInkController, type MockInkOptions } from "./mockInk";
 import { createMockLive, type MockLiveController } from "./mockLive";
@@ -4214,6 +4216,7 @@ type MockSessionState = {
   emitReminderOpened: (id: string, action?: "open" | "done") => Promise<void>;
   emitActionInvoked: (id: string, text?: string) => Promise<void>;
   links: ReturnType<typeof createMockLinks>;
+  sendApps: ReturnType<typeof createMockSendApps>;
   live: ReturnType<typeof createMockLive>;
   transfer: ReturnType<typeof createMockTransfer>;
   ink: ReturnType<typeof createMockInk>;
@@ -4275,6 +4278,7 @@ function createMockSessionState(
   const themeListeners = new Set<(theme: MindooDBAppHostTheme) => void>();
   let incomingHandler: MindooDBAppIncomingContentHandler | null = null;
   const mockReminders = new Map<string, MindooDBAppReminder>();
+  const mockSendApps = createMockSendApps();
   const mockLinks = createMockLinks({
     appId: () => launchContext.appId,
     tenantId: () => launchContext.tenantId,
@@ -4981,6 +4985,7 @@ function createMockSessionState(
     },
     localFiles: mockLocalFiles.api,
     links: mockLinks.api,
+    apps: mockSendApps.api,
     live: mockLive.api,
     transfer: mockTransfer.api,
     ink: mockInk.api,
@@ -5211,6 +5216,7 @@ function createMockSessionState(
       return [...mockReminders.values()].map((reminder) => ({ ...reminder }));
     },
     links: mockLinks,
+    sendApps: mockSendApps,
     live: mockLive,
     transfer: mockTransfer,
     ink: mockInk,
@@ -5662,6 +5668,8 @@ export interface MockMindooDBAppSessionController {
   emitActionInvoked(id: string, text?: string): Promise<void>;
   /** `session.links`: open a link to the app as the user would, and the links it created. */
   readonly links: MockLinksController;
+  /** `session.apps` (sending to other apps): targets to offer, sends made. */
+  readonly apps: MockSendAppsController;
   /** `session.live`: messages the app sent, and messages "from others". */
   readonly live: MockLiveController;
   /** `session.transfer`: availability, pace and the offers of this session. */
@@ -5745,13 +5753,18 @@ export interface MockIncomingContentInput {
     | { text: string; path?: string }
     | { url: string; path?: string }
   >;
+  /** Content another app sent: its offers by type (`source` defaults to `app`). */
+  offers?: Record<string, string>;
+  from?: MindooDBAppIncomingSender;
 }
 
 function buildMockIncomingContent(input: MockIncomingContentInput, deliveryId: string): MindooDBAppIncomingContent {
   return {
     deliveryId,
     acceptId: input.acceptId ?? "default",
-    source: input.source ?? "picker",
+    source: input.source ?? (input.from ? "app" : "picker"),
+    ...(input.offers ? { offers: { ...input.offers } } : {}),
+    ...(input.from ? { from: { ...input.from } } : {}),
     items: input.items.map((entry, index): MindooDBAppIncomingItem => {
       const itemId = `${deliveryId}-${index + 1}`;
       if ("file" in entry) {
@@ -5931,6 +5944,7 @@ export function createMockMindooDBAppSession(
     emitReminderOpened: state.emitReminderOpened,
     emitActionInvoked: state.emitActionInvoked,
     links: state.links.controller,
+    apps: state.sendApps.controller,
     live: state.live.controller,
     transfer: state.transfer.controller,
     ink: state.ink.controller,
@@ -6149,6 +6163,10 @@ export interface FakeBridgeHostController {
   readonly drag: MockDragHostController;
   /** `session.links`: open a link to the app as the user would, and the links it created. */
   readonly links: MockLinksController;
+  /** `session.apps` (sending to other apps): targets to offer, sends made. */
+  readonly apps: MockSendAppsController;
+  /** Content handed to the app over the bridge (`session.onIncomingContent`), with `offers`, `from` and the reply. */
+  readonly incoming: MockIncomingBridgeController;
   /** `session.live`: messages the app sent, and messages "from others". */
   readonly live: MockLiveController;
   /** `session.transfer`: availability, pace and the offers of this session. */
@@ -6196,6 +6214,7 @@ export function createFakeBridgeHost(
     },
     onChange: () => options.onAgentChange?.(),
   });
+  const incomingBridge = createMockIncomingBridge();
   const dragHost = createMockDragHost((message, transfer) => {
     const port = [...connectedPorts].pop();
     if (!port) return false;
@@ -7730,6 +7749,19 @@ export function createFakeBridgeHost(
           succeed(linksResult.result);
           return;
         }
+        const appsResult = await state.sendApps.dispatch(message.method, message.params);
+        if (appsResult) {
+          succeed(appsResult.result);
+          return;
+        }
+        const incomingResult = await incomingBridge.dispatch(message.method, message.params, (pushed) => {
+          port.postMessage(pushed);
+          return true;
+        });
+        if (incomingResult) {
+          succeed(incomingResult.result);
+          return;
+        }
         const inkResult = await state.ink.dispatch(message.method, message.params, (pushed) => {
           port.postMessage(pushed);
           return true;
@@ -7807,6 +7839,8 @@ export function createFakeBridgeHost(
     session: state.session,
     agent: agentHost.controller,
     links: state.links.controller,
+    apps: state.sendApps.controller,
+    incoming: incomingBridge.controller,
     live: state.live.controller,
     transfer: state.transfer.controller,
     ink: state.ink.controller,
@@ -8016,6 +8050,7 @@ export {
 export { createMemoryAttachments } from "./memoryAttachments";
 export { type MockInkAnswer, type MockInkController, type MockInkOptions } from "./mockInk";
 export { MOCK_HAVEN_LINK_ORIGIN, MOCK_LINK_TENANT_ID, type MockCreatedLink, type MockLinksController } from "./mockLinks";
+export type { MockBridgedIncomingInput, MockIncomingBridgeController, MockSendAppsController, MockSentContent } from "./mockSendApps";
 export { type MockLiveController, type MockLiveSent } from "./mockLive";
 export { type MockTransferController } from "./mockTransfer";
 export type { MockDragFile, MockDragHostController, MockDragProfile, MockStartedDrag } from "./mockDragHost";

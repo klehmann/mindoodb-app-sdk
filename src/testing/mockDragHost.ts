@@ -14,6 +14,7 @@ import {
   normalizeDragStartInput,
 } from "../drag";
 import type {
+  MindooDBAppIncomingSender,
   MindooDBAppBridgePortMessage,
   MindooDBAppDragEffect,
   MindooDBAppDragFileDescriptor,
@@ -59,7 +60,14 @@ export interface MockDragHostController {
    * As if another app dropped here: pushes `drag-drop` with the items and files the
    * app accepts. Resolves with what was delivered.
    */
-  drop(input: { x: number; y: number; items?: Record<string, string>; files?: MockDragFile[] }): Promise<{ types: string[]; files: string[] }>;
+  drop(input: {
+    x: number;
+    y: number;
+    items?: Record<string, string>;
+    files?: MockDragFile[];
+    /** The app the drag came from, as Haven fills it in. */
+    from?: MindooDBAppIncomingSender;
+  }): Promise<{ types: string[]; files: string[] }>;
   /** Drags the app under test started, oldest first. */
   started(): MockStartedDrag[];
   /** Asks the app for one of the files its latest drag offered, as a target would. */
@@ -145,7 +153,7 @@ export function createMockDragHost(post: (message: MindooDBAppBridgePortMessage,
       }
       drops.set(dropId, stored);
       setTimeout(() => drops.delete(dropId), MINDOODB_APP_DRAG_FILE_TTL_MS);
-      post({ protocol: PROTOCOL, kind: "drag-drop", x: input.x, y: input.y, items, dropId, files });
+      post({ protocol: PROTOCOL, kind: "drag-drop", x: input.x, y: input.y, items, dropId, files, ...(input.from ? { from: { ...input.from } } : {}) });
       return { types: Object.keys(items), files: files.map((file) => file.name) };
     },
     started: () => started.map((drag) => ({ ...drag, offers: [...drag.offers], files: [...drag.files] })),
