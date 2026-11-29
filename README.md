@@ -2991,6 +2991,19 @@ const next = await inboxes.entriesForward({ startPosition: first.nextPosition!, 
 
 In the test helpers (`mindoodb-app-sdk/testing`) filing works in memory with the same semantics, including capability checks, live view updates and `rootCategoryPaths`.
 
+## Drafts: a database in memory
+
+Content the user opens, or an agent builds, without storing it ("open without saving", a file built only to pass it on) needs somewhere to live while the app's editor works on it. `mindoodb-app-sdk/memory` gives the app a database in its own memory: the API of a Haven database (Automerge-backed `update` with text and rich-text patches, attachments, history, queries), but nothing reaches MindooDB or Haven, and it is gone when the app closes or reloads. Saving the draft copies the result into a real database.
+
+```ts
+const { createMemoryDatabase } = await import("mindoodb-app-sdk/memory");
+const drafts = createMemoryDatabase({ title: "Draft" });
+const draft = await drafts.documents.create({ set: { subject: "Letter", body: markdown } });
+// …the editor runs on `drafts` like on any database; "Save" creates the document in the real one.
+```
+
+Import it lazily: it shares the implementation of the test host's databases and is not small. Tell the user a draft is not stored, and ask before closing one.
+
 ## Testing without Haven
 
 You do **not** need a full Haven environment to test apps that use `mindoodb-app-sdk`.
