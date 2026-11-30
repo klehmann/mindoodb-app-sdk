@@ -2168,8 +2168,12 @@ export interface MindooDBAppActionInvoked {
   id: string;
   /** Text passed to an action that declares `text`, trimmed; absent when none was given. */
   text?: string;
-  /** Where it came from; `"shortcut"` for iOS Shortcuts, Siri and the Action Button. */
-  source: "shortcut" | (string & {});
+  /**
+   * Where it came from: `"shortcut"` for iOS Shortcuts, Siri and the Action
+   * Button; `"link"` for a link the device handed to Haven (an action that
+   * declares `links`, e.g. a mailto link, which is then the `text`).
+   */
+  source: "shortcut" | "link" | (string & {});
   /** When the user ran it (epoch milliseconds); Haven drops runs older than ten minutes. */
   invokedAt: number;
 }

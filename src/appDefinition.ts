@@ -208,7 +208,9 @@ export interface MindooDBAppDefinition {
    * show up in iOS Shortcuts ("Run Haven action"), so the user can put them on
    * the Action Button, Siri or a home-screen shortcut. Haven opens the app and
    * delivers the action through `session.actions.onInvoked`. Only the user
-   * triggers them; a link or another app cannot. See {@link MindooDBAppActionSpec}.
+   * triggers them; a link or another app cannot, except for an action that
+   * declares `links` (a mailto link while Haven is the device's mail app).
+   * See {@link MindooDBAppActionSpec}.
    */
   actions?: MindooDBAppActionSpec[];
   /**
@@ -317,7 +319,20 @@ export interface MindooDBAppActionSpec {
    * action run without.
    */
   text?: { label: MindooDBAppLocalizedText; required?: boolean };
+  /**
+   * Links the device hands to Haven that this action opens, with the link as
+   * `text` and source `"link"`: `["mailto"]` makes it the action for mail
+   * links while Haven is the device's mail app (Android: "Send e-mail"; iOS:
+   * the default mail app). The action should only prepare something, such as
+   * a new message, since any app or web page can send such a link. Unknown
+   * schemes are ignored.
+   */
+  links?: MindooDBAppActionLinkScheme[];
 }
+
+/** Link schemes an action may take (see {@link MindooDBAppActionSpec.links}). */
+export const MINDOODB_APP_ACTION_LINK_SCHEMES = ["mailto"] as const;
+export type MindooDBAppActionLinkScheme = (typeof MINDOODB_APP_ACTION_LINK_SCHEMES)[number];
 
 /** What a host may ask a component for. */
 export type MindooDBAppComponentIntent = "create" | "edit" | "view";
@@ -884,7 +899,22 @@ function readActions(value: unknown, errors: string[]): MindooDBAppActionSpec[] 
       const required = readOptionalBoolean(entry.text, "required", errors);
       text = { label: textLabel, ...(required ? { required } : {}) };
     }
-    result.push({ id, title, ...(description ? { description } : {}), ...(text ? { text } : {}) });
+    let links: MindooDBAppActionLinkScheme[] | undefined;
+    if (entry.links !== undefined) {
+      if (!Array.isArray(entry.links)) {
+        errors.push(`${label}.links must be an array of link schemes, e.g. ["mailto"].`);
+        return;
+      }
+      const known = MINDOODB_APP_ACTION_LINK_SCHEMES.filter((scheme) => (entry.links as unknown[]).includes(scheme));
+      links = known.length ? [...known] : undefined;
+    }
+    result.push({
+      id,
+      title,
+      ...(description ? { description } : {}),
+      ...(text ? { text } : {}),
+      ...(links ? { links } : {}),
+    });
   });
   return result.length ? result : undefined;
 }
