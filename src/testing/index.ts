@@ -63,6 +63,7 @@ import type {
   MindooDBAppReminderOpenedHandler,
   MindooDBAppActionInvoked,
   MindooDBAppActionInvokedHandler,
+  MindooDBAppBackgroundTaskHandler,
   MindooDBAppIncomingItem,
   MindooDBAppIncomingResult,
   MindooDBAppIncomingSender,
@@ -4215,6 +4216,7 @@ type MockSessionState = {
   getAccountGrants: () => Record<string, MindooDBAppAccountScope[]>;
   emitReminderOpened: (id: string, action?: "open" | "done") => Promise<void>;
   emitActionInvoked: (id: string, text?: string) => Promise<void>;
+  runBackgroundTask: (kind: string, timeoutMs?: number) => Promise<{ ok: boolean; error?: string }>;
   links: ReturnType<typeof createMockLinks>;
   sendApps: ReturnType<typeof createMockSendApps>;
   live: ReturnType<typeof createMockLive>;
@@ -4319,6 +4321,9 @@ function createMockSessionState(
   let printOutcome: MockPrintOutcome = "unsupported";
   let actionHandler: MindooDBAppActionInvokedHandler | null = null;
   const pendingActionRuns: MindooDBAppActionInvoked[] = [];
+  const backgroundTaskHandlers = new Map<string, MindooDBAppBackgroundTaskHandler>();
+  const backgroundTaskWaiters: Array<() => void> = [];
+  let backgroundRunCounter = 0;
   let reminderHandler: MindooDBAppReminderOpenedHandler | null = null;
   const pendingReminderTaps: MindooDBAppReminderOpened[] = [];
   const pendingIncoming: Array<() => void> = [];
@@ -5027,6 +5032,17 @@ function createMockSessionState(
         };
       },
     },
+    backgroundTasks: {
+      onRun(kind, handler) {
+        backgroundTaskHandlers.set(kind, handler);
+        backgroundTaskWaiters.splice(0).forEach((wake) => wake());
+        return () => {
+          if (backgroundTaskHandlers.get(kind) === handler) {
+            backgroundTaskHandlers.delete(kind);
+          }
+        };
+      },
+    },
     actions: {
       onInvoked(handler) {
         actionHandler = handler;
@@ -5252,6 +5268,30 @@ function createMockSessionState(
     },
     setPrintOutcome(outcome: MockPrintOutcome) {
       printOutcome = outcome;
+    },
+    async runBackgroundTask(kind, timeoutMs = 5000) {
+      // Like Haven: wait for the app to register a handler for the kind, then run it once.
+      const until = Date.now() + timeoutMs;
+      while (!backgroundTaskHandlers.has(kind)) {
+        const left = until - Date.now();
+        if (left <= 0) {
+          return { ok: false, error: `No handler for background task "${kind}".` };
+        }
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, left);
+          backgroundTaskWaiters.push(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+      backgroundRunCounter += 1;
+      try {
+        await backgroundTaskHandlers.get(kind)!({ runId: `mock-run-${backgroundRunCounter}`, kind, deadline: until });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
     },
     async emitActionInvoked(id, text) {
       const invoked: MindooDBAppActionInvoked = {
@@ -5666,6 +5706,12 @@ export interface MockMindooDBAppSessionController {
    * `session.actions.onInvoked` (held until registered).
    */
   emitActionInvoked(id: string, text?: string): Promise<void>;
+  /**
+   * As if Haven ran a background task of this kind (`backgroundTasks` in
+   * haven-app.json): waits up to `timeoutMs` for `session.backgroundTasks.onRun`
+   * to register a handler, runs it and reports how it ended.
+   */
+  runBackgroundTask(kind: string, timeoutMs?: number): Promise<{ ok: boolean; error?: string }>;
   /** `session.links`: open a link to the app as the user would, and the links it created. */
   readonly links: MockLinksController;
   /** `session.apps` (sending to other apps): targets to offer, sends made. */
@@ -5943,6 +5989,7 @@ export function createMockMindooDBAppSession(
     getAccountGrants: state.getAccountGrants,
     emitReminderOpened: state.emitReminderOpened,
     emitActionInvoked: state.emitActionInvoked,
+    runBackgroundTask: state.runBackgroundTask,
     links: state.links.controller,
     apps: state.sendApps.controller,
     live: state.live.controller,

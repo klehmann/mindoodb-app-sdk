@@ -721,6 +721,24 @@ session.actions.onInvoked(async (run) => {
 
 Register the handler once, early; a run that started the app waits until then. `text` is set only for actions that declare `text` and got one (`required: true` makes Shortcuts ask for it). Only the user runs actions: links and other apps cannot. A locked Haven asks to unlock first. In tests, `createMockMindooDBAppSession().emitActionInvoked("new-task", "Milk")` plays Haven's part.
 
+### Background tasks (work while the app is closed)
+
+An app can ask Haven to start it now and then without a window, to do one kind of work nobody watches. The first kind is `"calendar"`: Mindoo Mail fetches the appointments of its external accounts, so the free/busy times and shared calendars Haven publishes stay current while the app is closed. Declare it in `haven-app.json`:
+
+```json
+"backgroundTasks": ["calendar"]
+```
+
+and register a handler once the app can do the work:
+
+```ts
+session.backgroundTasks.onRun("calendar", async (run) => {
+  await syncCalendars({ until: run.deadline });
+});
+```
+
+Haven runs the task in its background refresh (the native app's system wake-up). If the app is open, that launch gets the run; otherwise Haven starts it off-screen with `launchContext.backgroundTask` set to the kind, so the app can skip its usual start (first full sync, timers, prompts), and closes it once the handler settles or `run.deadline` passes. A rejected handler reports a failed run. In tests, `createMockMindooDBAppSession().runBackgroundTask("calendar")` plays Haven's part.
+
 ### Components: embedding another app's editor
 
 An app can offer an editor to other apps, and an app can show such an editor inside

@@ -57,6 +57,8 @@ export {
   resolveMindooDBAppLocalizedText,
   validateMindooDBAppAccepts,
   validateMindooDBAppActions,
+  validateMindooDBAppBackgroundTasks,
+  MINDOODB_APP_BACKGROUND_TASKS_MAX,
   validateMindooDBAppDefinition,
   MINDOODB_APP_FAMILY_MEMBER_ID_PATTERN,
   MINDOODB_APP_FAMILY_MEMBER_PLACEHOLDER,
@@ -67,6 +69,7 @@ export {
 export type {
   MindooDBAppAcceptSpec,
   MindooDBAppActionSpec,
+  MindooDBAppBackgroundTaskKind,
   MindooDBAppAgentCapability,
   MindooDBAppAgentProfile,
   MindooDBAppLocaleMap,

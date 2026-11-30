@@ -54,6 +54,7 @@ import { MindooDBAppRemindersApiImpl } from "./reminders";
 import { MindooDBAppInkApiImpl } from "./ink";
 import { MindooDBAppForeignContentClient } from "./foreignContent";
 import { MindooDBAppActionsApiImpl } from "./actions";
+import { MindooDBAppBackgroundTasksApiImpl } from "./backgroundTasks";
 import { PortRpcClient } from "./portRpcClient";
 import type {
   MindooDBAppComponentsApi,
@@ -2088,6 +2089,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
   public readonly ink: MindooDBAppInkApiImpl;
   public readonly foreignContent: MindooDBAppForeignContentClient;
   public readonly actions: MindooDBAppActionsApiImpl;
+  public readonly backgroundTasks: MindooDBAppBackgroundTasksApiImpl;
   public readonly links: MindooDBAppLinksApiImpl;
   public readonly apps: MindooDBAppSendApiImpl;
   public readonly live: MindooDBAppLiveApiImpl;
@@ -2128,6 +2130,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
     this.ink = new MindooDBAppInkApiImpl(this.rpc);
     this.foreignContent = new MindooDBAppForeignContentClient(this.rpc);
     this.actions = new MindooDBAppActionsApiImpl(this.rpc);
+    this.backgroundTasks = new MindooDBAppBackgroundTasksApiImpl(this.rpc);
     this.links = new MindooDBAppLinksApiImpl(this.rpc);
     this.apps = new MindooDBAppSendApiImpl(this.rpc);
     this.live = new MindooDBAppLiveApiImpl(this.rpc);
@@ -2509,6 +2512,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
     this.reminders.dispose();
     this.ink.dispose();
     this.actions.dispose();
+    this.backgroundTasks.dispose();
     this.links.dispose();
     this.live.dispose();
     this.transfer.dispose();

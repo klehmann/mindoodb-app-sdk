@@ -19,6 +19,14 @@
 
 import { isMindooDBAppSupportsEntry } from "./inspection";
 
+/**
+ * Work Haven may ask an app to do while nobody looks at it, declared in
+ * `backgroundTasks` in haven-app.json. `"calendar"`: fetch the appointments of
+ * the app's external accounts into its databases, so Haven's free/busy and
+ * calendar sharing stay current while the app is closed (MindooMail).
+ */
+export type MindooDBAppBackgroundTaskKind = "calendar" | (string & {});
+
 export const MINDOODB_APP_DEFINITION_FORMAT = "mindoodb.haven.app";
 export const MINDOODB_APP_DEFINITION_VERSION = 1;
 
@@ -211,6 +219,14 @@ export interface MindooDBAppDefinition {
    * triggers them; a link or another app cannot. See {@link MindooDBAppActionSpec}.
    */
   actions?: MindooDBAppActionSpec[];
+  /**
+   * Work Haven may start the app for while nobody looks at it, e.g.
+   * `["calendar"]`: in its background refresh (and now and then while Haven is
+   * open and the app is closed) Haven starts the app without a window and
+   * delivers the run through `session.backgroundTasks.onRun`. Kinds this Haven
+   * does not know are ignored. See {@link MindooDBAppBackgroundTaskKind}.
+   */
+  backgroundTasks?: MindooDBAppBackgroundTaskKind[];
   /**
    * Editors this app offers to other apps. A host app (a CRM, a project file) asks
    * Haven for the components that fit a document and shows one embedded in its own
@@ -887,6 +903,49 @@ function readActions(value: unknown, errors: string[]): MindooDBAppActionSpec[] 
     result.push({ id, title, ...(description ? { description } : {}), ...(text ? { text } : {}) });
   });
   return result.length ? result : undefined;
+}
+
+export const MINDOODB_APP_BACKGROUND_TASKS_MAX = 8;
+const BACKGROUND_TASK_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
+
+function readBackgroundTasks(value: unknown, errors: string[]): MindooDBAppBackgroundTaskKind[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    errors.push("App definition backgroundTasks must be an array of task kinds.");
+    return undefined;
+  }
+  if (value.length > MINDOODB_APP_BACKGROUND_TASKS_MAX) {
+    errors.push(`App definition backgroundTasks must not have more than ${MINDOODB_APP_BACKGROUND_TASKS_MAX} entries.`);
+    return undefined;
+  }
+  const kinds: MindooDBAppBackgroundTaskKind[] = [];
+  for (const [index, entry] of value.entries()) {
+    if (typeof entry !== "string" || !BACKGROUND_TASK_PATTERN.test(entry)) {
+      errors.push(
+        `App definition backgroundTasks[${index}] must be 1-32 lowercase letters, digits or "-", starting with a letter, received ${JSON.stringify(entry)}.`,
+      );
+      return undefined;
+    }
+    if (!kinds.includes(entry)) {
+      kinds.push(entry);
+    }
+  }
+  return kinds.length ? kinds : undefined;
+}
+
+/**
+ * Validates a `backgroundTasks` list on its own, for hosts that read it from
+ * another manifest format or from a stored registration.
+ */
+export function validateMindooDBAppBackgroundTasks(value: unknown): {
+  backgroundTasks: MindooDBAppBackgroundTaskKind[] | undefined;
+  errors: string[];
+} {
+  const errors: string[] = [];
+  const backgroundTasks = readBackgroundTasks(value, errors);
+  return { backgroundTasks: errors.length ? undefined : backgroundTasks, errors };
 }
 
 /**
@@ -1776,6 +1835,7 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
   const listing = readListing(raw.listing, errors);
   const accepts = readAccepts(raw.accepts, errors);
   const actions = readActions(raw.actions, errors);
+  const backgroundTasks = readBackgroundTasks(raw.backgroundTasks, errors);
   const components = readComponents(raw.components, errors);
   const uses = readUses(raw.uses, errors);
   const agent = readAgentProfile(raw.agent, errors);
@@ -1832,6 +1892,7 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
       databases,
       accepts,
       ...(actions ? { actions } : {}),
+      ...(backgroundTasks ? { backgroundTasks } : {}),
       components,
       ...(uses ? { uses } : {}),
       listing,
