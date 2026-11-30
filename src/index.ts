@@ -34,6 +34,7 @@ export {
   MINDOODB_APP_LISTING_MAX_SCREENSHOTS,
   MINDOODB_APP_ACCEPTS_MAX,
   MINDOODB_APP_ACTIONS_MAX,
+  MINDOODB_APP_ACTION_LINK_SCHEMES,
   MINDOODB_APP_COMPONENTS_MAX,
   MINDOODB_APP_COMPONENT_CONTRACT_PATTERN,
   mindooDBAppComponentFieldsMatch,
@@ -66,6 +67,7 @@ export {
 } from "./appDefinition";
 export type {
   MindooDBAppAcceptSpec,
+  MindooDBAppActionLinkScheme,
   MindooDBAppActionSpec,
   MindooDBAppAgentCapability,
   MindooDBAppAgentProfile,

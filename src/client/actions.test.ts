@@ -62,6 +62,19 @@ describe("actions in the app definition", () => {
     expect(validateMindooDBAppActions([{ id: "a" }]).errors.length).toBeGreaterThan(0);
     expect(validateMindooDBAppActions([{ id: "a", title: "x", text: {} }]).errors.length).toBeGreaterThan(0);
   });
+
+  it("keeps the link schemes it knows and ignores others", () => {
+    const { actions, errors } = validateMindooDBAppActions([
+      { id: "new-mail", title: "New mail", text: { label: "To" }, links: ["mailto", "tel"] },
+      { id: "other", title: "Other", links: ["tel"] },
+    ]);
+    expect(errors).toEqual([]);
+    expect(actions).toEqual([
+      { id: "new-mail", title: "New mail", text: { label: "To" }, links: ["mailto"] },
+      { id: "other", title: "Other" },
+    ]);
+    expect(validateMindooDBAppActions([{ id: "a", title: "x", links: "mailto" }]).errors).toHaveLength(1);
+  });
 });
 
 describe("mock session actions", () => {

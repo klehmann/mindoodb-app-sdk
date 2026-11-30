@@ -719,7 +719,9 @@ session.actions.onInvoked(async (run) => {
 });
 ```
 
-Register the handler once, early; a run that started the app waits until then. `text` is set only for actions that declare `text` and got one (`required: true` makes Shortcuts ask for it). Only the user runs actions: links and other apps cannot. A locked Haven asks to unlock first. In tests, `createMockMindooDBAppSession().emitActionInvoked("new-task", "Milk")` plays Haven's part.
+Register the handler once, early; a run that started the app waits until then. `text` is set only for actions that declare `text` and got one (`required: true` makes Shortcuts ask for it). Only the user runs actions: links and other apps cannot. A locked Haven asks to unlock first.
+
+One exception, for mail apps: an action with `"links": ["mailto"]` also opens mailto links while Haven is the device's mail app (Android: "Send e-mail" from other apps; iOS: the default mail app). Haven runs it in the mail app opened last, with `source: "link"` and the whole link as `text` (`mailto:ada@example.com?subject=…&body=…`, RFC 6068). Any app or web page can send such a link, so the action should only prepare something, such as a new message the user still sends. In tests, `createMockMindooDBAppSession().emitActionInvoked("new-task", "Milk")` plays Haven's part.
 
 ### Components: embedding another app's editor
 
