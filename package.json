@@ -1,6 +1,6 @@
 {
   "name": "mindoodb-app-sdk",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "packageManager": "pnpm@11.1.1",
   "engines": {
     "node": ">=22.13.0"
@@ -75,9 +75,9 @@
   },
   "devDependencies": {
     "@automerge/automerge": "^3.5.0",
-    "mindoodb": "^0.2.1",
     "@types/node": "25.5.0",
     "jsdom": "^29.0.1",
+    "mindoodb": "^0.2.1",
     "tsup": "^8.5.1",
     "typescript": "^6.0.2",
     "vitest": "^4.1.2"

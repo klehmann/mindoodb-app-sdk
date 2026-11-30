@@ -63,6 +63,7 @@ import type {
   MindooDBAppComponentIntent,
   MindooDBAppComponentScope,
   MindooDBAppDefinitionRegistrationPermission,
+  MindooDBAppBackgroundTaskKind,
 } from "./appDefinition";
 import type {
   MindooDBAppEmbedValidation,
@@ -382,6 +383,15 @@ export interface MindooDBAppLaunchContext {
    * ("New", "Open"). Absent for ordinary launches.
    */
   embed?: MindooDBAppEmbedContext;
+  /**
+   * Set when Haven started this launch without a window, only to run a
+   * background task of this kind (see `backgroundTasks` in haven-app.json and
+   * {@link MindooDBAppBackgroundTasksApi}). Nobody sees the app: load what the
+   * task needs, register the handler, and skip the rest of the start (first
+   * full sync, timers, prompts). Haven closes the launch after the run.
+   * Absent for ordinary launches.
+   */
+  backgroundTask?: MindooDBAppBackgroundTaskKind;
 }
 
 /** What an embedded component launch is for. */
@@ -2191,6 +2201,35 @@ export interface MindooDBAppActionsApi {
   onInvoked(handler: MindooDBAppActionInvokedHandler): () => void;
 }
 
+
+/** One run Haven asks for (see {@link MindooDBAppBackgroundTasksApi.onRun}). */
+export interface MindooDBAppBackgroundTaskRun {
+  /** Haven's id of this run. */
+  runId: string;
+  kind: MindooDBAppBackgroundTaskKind;
+  /**
+   * When Haven stops waiting (epoch milliseconds). In the native app's
+   * background wake-up the system gives Haven only seconds: finish what you
+   * can and resolve before this; work after it may be cut off.
+   */
+  deadline: number;
+}
+
+export type MindooDBAppBackgroundTaskHandler = (run: MindooDBAppBackgroundTaskRun) => void | Promise<void>;
+
+/** `session.backgroundTasks`: the work the app declares in `backgroundTasks`. */
+export interface MindooDBAppBackgroundTasksApi {
+  /**
+   * Called when Haven runs a background task of this kind. Haven starts the
+   * app without a window for it (see {@link MindooDBAppLaunchContext.backgroundTask})
+   * or asks the launch that is open anyway, and waits until a handler for the
+   * kind is registered, so register once the app can do the work. The run ends
+   * when the handler settles; a rejection is reported to Haven as a failed run.
+   * Returns an unsubscribe function. Hosts without background tasks never call it.
+   */
+  onRun(kind: MindooDBAppBackgroundTaskKind, handler: MindooDBAppBackgroundTaskHandler): () => void;
+}
+
 /** What `session.foreignContent.show` puts on screen. */
 export interface MindooDBAppForeignContentInput {
   /**
@@ -2474,6 +2513,13 @@ export interface MindooDBAppBridgeActionInvokedMessage {
   protocol: "mindoodb-app-bridge";
   kind: "action-invoked";
   action: MindooDBAppActionInvoked;
+}
+
+/** Push message: Haven asks the app to run a background task. */
+export interface MindooDBAppBridgeBackgroundTaskRunMessage {
+  protocol: "mindoodb-app-bridge";
+  kind: "background-task-run";
+  run: MindooDBAppBackgroundTaskRun;
 }
 
 /** Push message: progress of a handwriting model download. */
@@ -3760,6 +3806,7 @@ export type MindooDBAppBridgePortMessage =
   | MindooDBAppBridgeReminderOpenedMessage
   | MindooDBAppBridgeInkProgressMessage
   | MindooDBAppBridgeActionInvokedMessage
+  | MindooDBAppBridgeBackgroundTaskRunMessage
   | MindooDBAppBridgeLinkOpenedMessage
   | MindooDBAppBridgeLiveMessageMessage
   | MindooDBAppBridgeLiveStateMessage
@@ -6423,6 +6470,8 @@ export interface MindooDBAppSession {
   foreignContent: MindooDBAppForeignContentApi;
   /** Quick actions from `actions` (iOS Shortcuts, Action Button). See {@link MindooDBAppActionsApi}. */
   actions: MindooDBAppActionsApi;
+  /** Work Haven asks for while the app is closed (`backgroundTasks`). See {@link MindooDBAppBackgroundTasksApi}. */
+  backgroundTasks: MindooDBAppBackgroundTasksApi;
   /** Links to the app's documents that open in Haven. See {@link MindooDBAppLinksApi}. */
   links: MindooDBAppLinksApi;
   /** Content sent to other apps ("Send to Chat"). See {@link MindooDBAppSendApi}. */

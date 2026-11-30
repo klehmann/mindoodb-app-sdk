@@ -723,6 +723,24 @@ Register the handler once, early; a run that started the app waits until then. `
 
 One exception, for mail apps: an action with `"links": ["mailto"]` also opens mailto links while Haven is the device's mail app (Android: "Send e-mail" from other apps; iOS: the default mail app). Haven runs it in the mail app opened last, with `source: "link"` and the whole link as `text` (`mailto:ada@example.com?subject=…&body=…`, RFC 6068). Any app or web page can send such a link, so the action should only prepare something, such as a new message the user still sends. In tests, `createMockMindooDBAppSession().emitActionInvoked("new-task", "Milk")` plays Haven's part.
 
+### Background tasks (work while the app is closed)
+
+An app can ask Haven to start it now and then without a window, to do one kind of work nobody watches. The first kind is `"calendar"`: Mindoo Mail fetches the appointments of its external accounts, so the free/busy times and shared calendars Haven publishes stay current while the app is closed. Declare it in `haven-app.json`:
+
+```json
+"backgroundTasks": ["calendar"]
+```
+
+and register a handler once the app can do the work:
+
+```ts
+session.backgroundTasks.onRun("calendar", async (run) => {
+  await syncCalendars({ until: run.deadline });
+});
+```
+
+Haven runs the task in its background refresh (the native app's system wake-up). If the app is open, that launch gets the run; otherwise Haven starts it off-screen with `launchContext.backgroundTask` set to the kind, so the app can skip its usual start (first full sync, timers, prompts), and closes it once the handler settles or `run.deadline` passes. A rejected handler reports a failed run. In tests, `createMockMindooDBAppSession().runBackgroundTask("calendar")` plays Haven's part.
+
 ### Components: embedding another app's editor
 
 An app can offer an editor to other apps, and an app can show such an editor inside
