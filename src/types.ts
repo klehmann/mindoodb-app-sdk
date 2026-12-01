@@ -5155,6 +5155,8 @@ export interface MindooDBAppSecureLinkSecret {
   value?: string;
   /** Shown to the guest before they enter it ("Your date of birth"). */
   hint?: string;
+  /** `date`: the value is `YYYY-MM-DD` and the guest page asks with a date picker. */
+  format?: "text" | "date";
 }
 
 /** `once`: one sign-in (read) or one delivery (files); `multi`: several. */
@@ -5175,6 +5177,8 @@ export interface MindooDBAppSecureLinkPolicy {
 export interface MindooDBAppSecureMessageInput {
   /** The Mindoo Mail account it is sent from; answers arrive there. */
   accountId: string;
+  /** For a team mailbox account: the team (`tmail_${teamMailboxId}` receives the answers). */
+  teamMailboxId?: string;
   /** The account's inbox folder id (where answers are filed). Default `inbox`. */
   inboxMailboxId?: string;
   /** Shown to the guest ("Message from Jane Doe"). Default: the user's name. */
@@ -5199,6 +5203,8 @@ export interface MindooDBAppSecureMessageInput {
 /** A request for files, for {@link MindooDBAppMailApi.requestFiles}. */
 export interface MindooDBAppRequestFilesInput {
   accountId: string;
+  /** For a team mailbox account: the team (`tmail_${teamMailboxId}` receives the files). */
+  teamMailboxId?: string;
   inboxMailboxId?: string;
   displayName?: string;
   /** What the user asks for; only kept with the user's link list. */
