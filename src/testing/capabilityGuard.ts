@@ -79,6 +79,16 @@ export class MockForbiddenError extends Error {
   override name = "forbidden";
 }
 
+/** `mail.*` methods behind the `securelinks` capability; the rest need `maildelegation`. */
+const SECURE_LINK_METHODS = new Set([
+  "secureLinkPolicy",
+  "createSecureMessage",
+  "requestFiles",
+  "secureLinks",
+  "revokeSecureLink",
+  "setSecureLinkSecret",
+]);
+
 function guardApi<T extends object>(
   api: T,
   requirementOf: (method: string) => Requirement,
@@ -175,7 +185,11 @@ export function guardDatabase(
       (method) => (method === "colleagueEvents" || method === "sharedCalendars" ? ["calendarshare"] : ["freebusy"]),
       check("calendar."),
     ),
-    mail: guardApi(database.mail, () => ["maildelegation"], check("mail.")),
+    mail: guardApi(
+      database.mail,
+      (method) => (SECURE_LINK_METHODS.has(method) ? ["securelinks"] : ["maildelegation"]),
+      check("mail."),
+    ),
     filing: (store: string) =>
       guardApi(database.filing(store), (method) => FILING_REQUIREMENTS[method] ?? READ, check("filing.")),
   };

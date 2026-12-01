@@ -1328,6 +1328,31 @@ await db.mail.teams();         // [{ mailboxId, groupName, address, groups: { ma
 - **Team mailboxes** belong to a directory group: one mailbox and calendar for all its members, who all read and write them. Haven keeps the team's key documents in step with the group when `teams()` is called; encrypt the team's documents with `groupKeyDocId: team.groups.mail` (or `.calendar`). Members may send with the team address as `From` through their own outbox. Older hosts answer `[]`.
 - The mock session answers `groups()` with `supported: false`, `teams()` with `[]`, and keeps delegations in memory.
 
+### Secured links (guests outside the tenant)
+
+Send a message to someone who has no account behind a link and a secret, or ask them for files. Haven issues the guest tickets on the tenant's sync server, keeps their keys and builds the link (the haven-ext pages); the app only gets the link and the secret to pass on.
+
+```ts
+const policy = await db.mail.secureLinkPolicy(); // { enabled, reason?, maxLifetimeDays, maxBytes }
+const { url, secret, link } = await db.mail.createSecureMessage({
+  accountId,                      // answers arrive in this account's inbox
+  inboxMailboxId,                 // its inbox folder id
+  draft: { subject, textBody, htmlBody, to },
+  attachments: [{ name: "befund.pdf", type: "application/pdf", data }],
+  expiresAt: new Date(Date.now() + 14 * 86400000).toISOString(),
+  uses: "once",                   // or "multi"
+  secret: { kind: "generated" },  // or { kind: "shared", value: "1980-02-01", hint: "Your date of birth" }, { kind: "password", value }
+});
+// Send `url` in a normal mail; pass `secret` on by phone or SMS (shown once).
+const request = await db.mail.requestFiles({ accountId, inboxMailboxId, subject: "Documents 2026", expiresAt, uses: "multi", secret: { kind: "generated" } });
+await db.mail.secureLinks();                 // the user's links with sign-ins, deliveries, lock
+await db.mail.setSecureLinkSecret(id, { kind: "generated" }); // after a lock
+await db.mail.revokeSecureLink(id);
+```
+
+- Needs the `securelinks` permission on the database. The tenant must allow guest links (`guestTickets`, mindoodb docs/accesscontrol.md §6.14); otherwise `secureLinkPolicy()` says why not.
+- What guests send arrives as a delivery in the account's inbox: `delivery: { by: "guest-ticket", ticketId }`, `localOnly: true`, signed by the ticket key. Treat it as a message only, never as an event or a setting.
+
 ### Sealed channels
 
 Some services join the user's tenant as a member of their own and then talk to your app over HTTP — the MindooMail bridge is the first. A sealed channel is how you reach one without your app ever touching key material.

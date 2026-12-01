@@ -269,6 +269,7 @@ export type MindooDBAppCapability =
   | "freebusy"
   | "calendarshare"
   | "maildelegation"
+  | "securelinks"
   | "sealedchannel"
   | "live";
 
@@ -5110,6 +5111,140 @@ export interface MindooDBAppMailApi {
    * Older hosts answer `[]`.
    */
   teams(): Promise<MindooDBAppTeamMailbox[]>;
+
+  /**
+   * Secured links (requires the `securelinks` capability): send a message to
+   * someone outside the tenant behind a link and a secret, or ask them for
+   * files. Haven issues the guest tickets (mindoodb docs/accesscontrol.md
+   * §6.14), keeps their keys and builds the link; the app only gets the link
+   * and the secret to pass on. Whether the tenant allows it at all:
+   * {@link secureLinkPolicy}.
+   */
+  secureLinkPolicy(): Promise<MindooDBAppSecureLinkPolicy>;
+  /**
+   * Put a composed message (with attachments) behind a link. The guest reads it
+   * on the haven-ext page after entering the secret and can answer through
+   * the link (unless `allowReply: false`); answers arrive in the account's inbox.
+   */
+  createSecureMessage(input: MindooDBAppSecureMessageInput): Promise<MindooDBAppSecureLinkCreated>;
+  /** A link through which someone sends files and a message into the account's inbox. */
+  requestFiles(input: MindooDBAppRequestFilesInput): Promise<MindooDBAppSecureLinkCreated>;
+  /** The user's links, newest first, with what the server reports (sign-ins, deliveries, lock). */
+  secureLinks(): Promise<MindooDBAppSecureLink[]>;
+  /** Withdraw a link (and its reply link): the guest can no longer use it. */
+  revokeSecureLink(id: string): Promise<void>;
+  /** A new secret for a link, e.g. after it was locked for wrong attempts; answers the new secret. */
+  setSecureLinkSecret(id: string, secret: MindooDBAppSecureLinkSecret): Promise<{ secret: string }>;
+}
+
+/**
+ * How a guest proves to be the intended person (the "PIN"): Haven checks it on
+ * the server, and five wrong attempts lock the link.
+ *
+ * - `generated`: Haven makes a 6-character PIN, for passing on by SMS or phone.
+ * - `shared`: something both know, e.g. a date of birth or a customer number;
+ *   `hint` tells the guest what to enter. Pass dates as `YYYY-MM-DD` (from a
+ *   date picker): the guest page asks for a date in the same form.
+ * - `password`: a free text the user chooses.
+ *
+ * Case and spaces do not matter.
+ */
+export interface MindooDBAppSecureLinkSecret {
+  kind: "generated" | "shared" | "password";
+  /** `shared` and `password`: the value. Ignored for `generated`. */
+  value?: string;
+  /** Shown to the guest before they enter it ("Your date of birth"). */
+  hint?: string;
+}
+
+/** `once`: one sign-in (read) or one delivery (files); `multi`: several. */
+export type MindooDBAppSecureLinkUses = "once" | "multi";
+
+/** Whether the tenant lets the user create secured links, from {@link MindooDBAppMailApi.secureLinkPolicy}. */
+export interface MindooDBAppSecureLinkPolicy {
+  enabled: boolean;
+  /** Why not: `off` (the administrator switched guest links off), `not-allowed` (no rule names the user), `unsupported` (host or server too old). */
+  reason?: "off" | "not-allowed" | "unsupported";
+  /** Longest a link may live, in days. */
+  maxLifetimeDays: number;
+  /** Most bytes a guest may send through one link. */
+  maxBytes: number;
+}
+
+/** A message for {@link MindooDBAppMailApi.createSecureMessage}. */
+export interface MindooDBAppSecureMessageInput {
+  /** The Mindoo Mail account it is sent from; answers arrive there. */
+  accountId: string;
+  /** The account's inbox folder id (where answers are filed). Default `inbox`. */
+  inboxMailboxId?: string;
+  /** Shown to the guest ("Message from Jane Doe"). Default: the user's name. */
+  displayName?: string;
+  draft: {
+    subject: string;
+    textBody: string;
+    htmlBody?: string;
+    from?: { name: string; email: string } | null;
+    to?: Array<{ name: string; email: string }>;
+    cc?: Array<{ name: string; email: string }>;
+  };
+  attachments?: Array<{ name: string; type: string; data: Uint8Array }>;
+  /** ISO date-time. Capped by the tenant's limit. */
+  expiresAt: string;
+  uses: MindooDBAppSecureLinkUses;
+  secret: MindooDBAppSecureLinkSecret;
+  /** Let the guest answer through the link. Default true. */
+  allowReply?: boolean;
+}
+
+/** A request for files, for {@link MindooDBAppMailApi.requestFiles}. */
+export interface MindooDBAppRequestFilesInput {
+  accountId: string;
+  inboxMailboxId?: string;
+  displayName?: string;
+  /** What the user asks for; only kept with the user's link list. */
+  subject?: string;
+  expiresAt: string;
+  uses: MindooDBAppSecureLinkUses;
+  secret: MindooDBAppSecureLinkSecret;
+}
+
+/** What the server reports about a link. Absent when the server could not be asked. */
+export interface MindooDBAppSecureLinkStatus {
+  /** Successful sign-ins. */
+  signIns: number;
+  /** Messages delivered through the link (files and answers). */
+  deliveries: number;
+  failedAttempts: number;
+  /** Locked after five wrong attempts: set a new secret to open it again. */
+  locked: boolean;
+  lastUsedAt?: string;
+}
+
+/** One of the user's secured links. */
+export interface MindooDBAppSecureLink {
+  /** Pass it to {@link MindooDBAppMailApi.revokeSecureLink} and {@link MindooDBAppMailApi.setSecureLinkSecret}. */
+  id: string;
+  kind: "message" | "files";
+  accountId: string;
+  subject: string;
+  /** The link to give the guest. */
+  url: string;
+  createdAt: string;
+  expiresAt: string;
+  uses: MindooDBAppSecureLinkUses;
+  secretKind: MindooDBAppSecureLinkSecret["kind"];
+  hint?: string;
+  revoked: boolean;
+  expired: boolean;
+  status?: MindooDBAppSecureLinkStatus;
+}
+
+/** Answer of {@link MindooDBAppMailApi.createSecureMessage} and {@link MindooDBAppMailApi.requestFiles}. */
+export interface MindooDBAppSecureLinkCreated {
+  link: MindooDBAppSecureLink;
+  url: string;
+  /** The secret to pass on (the generated PIN, or the value the user chose). Shown once; Haven does not keep it. */
+  secret: string;
 }
 
 /** What a person shares of their calendar with the user. */
