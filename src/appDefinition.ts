@@ -51,6 +51,7 @@ export const MINDOODB_APP_DEFINITION_PERMISSIONS = [
   "freebusy",
   "calendarshare",
   "maildelegation",
+  "securelinks",
   "sealedchannel",
   "live",
   "proposeapps",

@@ -102,6 +102,9 @@ import type {
   MindooDBAppMailDelegation,
   MindooDBAppMailSharedWithMe,
   MindooDBAppTeamMailbox,
+  MindooDBAppSecureLink,
+  MindooDBAppSecureLinkCreated,
+  MindooDBAppSecureLinkPolicy,
   MindooDBAppFreeBusyResult,
   MindooDBAppColleagueCalendar,
   MindooDBAppSharedCalendar,
@@ -1540,6 +1543,29 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
         const found = await mailCall<MindooDBAppTeamMailbox[]>("mail.teams", {}, []);
         return Array.isArray(found) ? found : [];
       },
+      secureLinkPolicy: async () =>
+        await mailCall<MindooDBAppSecureLinkPolicy>(
+          "mail.secureLinkPolicy",
+          {},
+          { enabled: false, reason: "unsupported", maxLifetimeDays: 0, maxBytes: 0 },
+        ),
+      createSecureMessage: async (input) =>
+        await this.rpc.call<MindooDBAppSecureLinkCreated>("mail.createSecureMessage", {
+          databaseId: this.databaseId,
+          ...input,
+          attachments: (input.attachments ?? []).map((a) => ({ name: a.name, type: a.type, data: a.data })),
+        }),
+      requestFiles: async (input) =>
+        await this.rpc.call<MindooDBAppSecureLinkCreated>("mail.requestFiles", { databaseId: this.databaseId, ...input }),
+      secureLinks: async () => {
+        const found = await mailCall<MindooDBAppSecureLink[]>("mail.secureLinks", {}, []);
+        return Array.isArray(found) ? found : [];
+      },
+      revokeSecureLink: async (id) => {
+        await this.rpc.call("mail.revokeSecureLink", { databaseId: this.databaseId, id });
+      },
+      setSecureLinkSecret: async (id, secret) =>
+        await this.rpc.call<{ secret: string }>("mail.setSecureLinkSecret", { databaseId: this.databaseId, id, secret }),
     };
 
     this.attachments = {

@@ -93,6 +93,8 @@ import type {
   MindooDBAppDirectoryApi,
   MindooDBAppCalendarApi,
   MindooDBAppMailApi,
+  MindooDBAppSecureLink,
+  MindooDBAppSecureLinkCreated,
   MindooDBAppMailDelegation,
   MindooDBAppDirectoryPerson,
   MindooDBAppMailAddresses,
@@ -3963,6 +3965,39 @@ function createDatabaseHandle(
 
   // Like a host without group keys: apps keep sealing per document; delegations live in memory.
   const mockDelegations = new Map<string, MindooDBAppMailDelegation>();
+  /** Secured links of the mock host (in memory; no tickets, no server). */
+  const mockSecureLinks = new Map<string, MindooDBAppSecureLink>();
+  const mockSecret = () => "K7Q29X";
+  const createMockSecureLink = (
+    kind: "message" | "files",
+    accountId: string,
+    subject: string,
+    input: { expiresAt: string; uses: "once" | "multi"; secret: { kind: "generated" | "shared" | "password"; value?: string; hint?: string } },
+  ): MindooDBAppSecureLinkCreated => {
+    const id = `mock${mockSecureLinks.size + 1}${Date.now().toString(36)}`;
+    const url = `https://haven-ext.mindoodb.com/${kind === "message" ? "read" : "upload"}#v1.mock-${id}`;
+    const link: MindooDBAppSecureLink = {
+      id,
+      kind,
+      accountId,
+      subject,
+      url,
+      createdAt: new Date().toISOString(),
+      expiresAt: input.expiresAt,
+      uses: input.uses,
+      secretKind: input.secret.kind,
+      ...(input.secret.hint ? { hint: input.secret.hint } : {}),
+      revoked: false,
+      expired: false,
+      status: { signIns: 0, deliveries: 0, failedAttempts: 0, locked: false },
+    };
+    mockSecureLinks.set(id, link);
+    return {
+      link: structuredClone(link),
+      url,
+      secret: input.secret.kind === "generated" ? mockSecret() : String(input.secret.value ?? ""),
+    };
+  };
   const defaultMail: MindooDBAppMailApi = {
     async groups() {
       return { supported: false };
@@ -3994,6 +4029,29 @@ function createDatabaseHandle(
     },
     async teams() {
       return [];
+    },
+    async secureLinkPolicy() {
+      return { enabled: true, maxLifetimeDays: 90, maxBytes: 25 * 1024 * 1024 };
+    },
+    async createSecureMessage(input) {
+      return createMockSecureLink("message", input.accountId, input.draft.subject, input);
+    },
+    async requestFiles(input) {
+      return createMockSecureLink("files", input.accountId, input.subject ?? "", input);
+    },
+    async secureLinks() {
+      return [...mockSecureLinks.values()].reverse().map((link) => structuredClone(link));
+    },
+    async revokeSecureLink(id) {
+      const link = mockSecureLinks.get(id);
+      if (link) link.revoked = true;
+    },
+    async setSecureLinkSecret(id, secret) {
+      const link = mockSecureLinks.get(id);
+      if (!link) throw new Error(`Secure link ${id} was not found.`);
+      link.secretKind = secret.kind;
+      if (link.status) link.status = { ...link.status, locked: false, failedAttempts: 0 };
+      return { secret: secret.kind === "generated" ? mockSecret() : String(secret.value ?? "") };
     },
   };
 
@@ -7316,6 +7374,18 @@ export function createFakeBridgeHost(
         return await state.getDatabase(String(params.databaseId)).mail.sharedWithMe();
       case "mail.teams":
         return await state.getDatabase(String(params.databaseId)).mail.teams();
+      case "mail.secureLinkPolicy":
+        return await state.getDatabase(String(params.databaseId)).mail.secureLinkPolicy();
+      case "mail.createSecureMessage":
+        return await state.getDatabase(String(params.databaseId)).mail.createSecureMessage(params as never);
+      case "mail.requestFiles":
+        return await state.getDatabase(String(params.databaseId)).mail.requestFiles(params as never);
+      case "mail.secureLinks":
+        return await state.getDatabase(String(params.databaseId)).mail.secureLinks();
+      case "mail.revokeSecureLink":
+        return await state.getDatabase(String(params.databaseId)).mail.revokeSecureLink(String(params.id));
+      case "mail.setSecureLinkSecret":
+        return await state.getDatabase(String(params.databaseId)).mail.setSecureLinkSecret(String(params.id), params.secret as never);
       case "directory.listUsers": {
         const directory = state.getDatabase(String(params.databaseId)).directory;
         const paged =
