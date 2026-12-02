@@ -4443,13 +4443,33 @@ export interface MindooDBAppDocumentQuery {
    * host with view id-prefix support (MindooDB 0.0.96+).
    */
   idPrefix?: string | string[];
+  /**
+   * Order of the rows. Rows with equal sort values are ordered by document
+   * id; a query without `sortBy` is ordered by document id.
+   */
   sortBy?: MindooDBAppQuerySortKey[];
   /**
    * Maximum number of rows returned. The host enforces a cap; omitting the
    * limit yields the host default page size.
    */
   limit?: number;
+  /**
+   * Rows to skip. Every skipped row is selected again on each call, so for
+   * paging through large results prefer {@link after}.
+   */
   offset?: number;
+  /**
+   * Keyset paging: the {@link MindooDBAppQueryResult.nextCursor} of the
+   * previous page. The page starts right after the last row of that page,
+   * so every page costs the same however deep it is. Keep the same
+   * `sortBy`; `filter`, `fields` and `limit` may change. `offset` still
+   * applies, counted from the cursor.
+   *
+   * Requires a host with MindooDB keyset paging (`nextCursor` in results).
+   * Older hosts ignore `after` and return the first page again, so check
+   * that results carry `nextCursor` before relying on it.
+   */
+  after?: string;
   /**
    * Projection: restrict the fields returned per row. Defaults to all
    * summary fields of the matching document.
@@ -4505,9 +4525,22 @@ export interface MindooDBAppQueryResult<
   TIncludes extends MindooDBAppQueryIncludeSlots = MindooDBAppQueryIncludeSlots,
 > {
   rows: MindooDBAppQueryRow<TIncludes>[];
-  /** Number of matching documents before `offset`/`limit` were applied. */
+  /** Number of matching documents before `after`/`offset`/`limit` were applied. */
   total: number;
   coverage: MindooDBAppQueryCoverage;
+  /**
+   * Opaque cursor for the next page: pass it as
+   * {@link MindooDBAppDocumentQuery.after}. Present when more rows follow
+   * this page.
+   *
+   * ```typescript
+   * let page = await database.documents.query({ sortBy, limit: 500 });
+   * while (page.nextCursor) {
+   *   page = await database.documents.query({ sortBy, limit: 500, after: page.nextCursor });
+   * }
+   * ```
+   */
+  nextCursor?: string;
 }
 
 /**

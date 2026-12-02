@@ -1670,6 +1670,13 @@ const window = await db.documents.list({
   status: "existing",
 });
 
+// Page through a summary query: pass nextCursor back as `after` (keyset
+// paging, same cost for every page; `offset` re-selects all skipped rows).
+let page = await db.documents.query({ sortBy: [{ field: "title" }], limit: 500 });
+while (page.nextCursor) {
+  page = await db.documents.query({ sortBy: [{ field: "title" }], limit: 500, after: page.nextCursor });
+}
+
 // Read
 const doc = await db.documents.get(docId);
 

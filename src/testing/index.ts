@@ -1931,26 +1931,40 @@ function runMockDocumentQuery(
     matches.push({ document, sortValues, textScore });
   }
 
-  if (sortBy.length > 0) {
-    matches.sort((left, right) => {
-      for (let i = 0; i < sortBy.length; i++) {
-        const result = compareMockQueryValues(
-          left.sortValues[i],
-          right.sortValues[i],
-        );
-        if (result !== 0) {
-          return sortBy[i].direction === "descending" ? -result : result;
-        }
+  const compareMatches = (
+    left: { sortValues: unknown[]; id: string },
+    right: { sortValues: unknown[]; id: string },
+  ): number => {
+    for (let i = 0; i < sortBy.length; i++) {
+      const result = compareMockQueryValues(left.sortValues[i], right.sortValues[i]);
+      if (result !== 0) {
+        return sortBy[i].direction === "descending" ? -result : result;
       }
-      return left.document.id.localeCompare(right.document.id);
-    });
-  } else {
-    matches.sort((left, right) => left.document.id.localeCompare(right.document.id));
+    }
+    return left.id.localeCompare(right.id);
+  };
+  const keyOf = (match: (typeof matches)[number]) => ({
+    sortValues: match.sortValues,
+    id: match.document.id,
+  });
+  matches.sort((left, right) => compareMatches(keyOf(left), keyOf(right)));
+
+  // Keyset paging (host parity): continue after the cursor's position.
+  const sortFingerprint = JSON.stringify(sortBy);
+  let remaining = matches;
+  if (query?.after !== undefined) {
+    const anchor = decodeMockQueryCursor(query.after, sortFingerprint);
+    remaining = matches.filter((match) => compareMatches(keyOf(match), anchor) > 0);
   }
 
   const offset = Math.max(0, query?.offset ?? 0);
   const limit = Math.max(1, query?.limit ?? 200);
-  const page = matches.slice(offset, offset + limit);
+  const page = remaining.slice(offset, offset + limit);
+  const last = page[page.length - 1];
+  const nextCursor =
+    last && remaining.length > offset + page.length
+      ? encodeMockQueryCursor(sortFingerprint, keyOf(last))
+      : undefined;
   const rows: MindooDBAppQueryRow[] = page.map(({ document, textScore }) => ({
     docId: document.id,
     fields: projectMockFields(
@@ -1979,7 +1993,48 @@ function runMockDocumentQuery(
     });
   }
 
-  return { rows, total: matches.length, coverage: "full" };
+  return nextCursor === undefined
+    ? { rows, total: matches.length, coverage: "full" }
+    : { rows, total: matches.length, coverage: "full", nextCursor };
+}
+
+const MOCK_QUERY_CURSOR_PREFIX = "mock-cursor:";
+
+function encodeMockQueryCursor(
+  sortFingerprint: string,
+  position: { sortValues: unknown[]; id: string },
+): string {
+  return (
+    MOCK_QUERY_CURSOR_PREFIX +
+    JSON.stringify({
+      k: sortFingerprint,
+      s: position.sortValues.map((value) => (value === undefined ? null : value)),
+      d: position.id,
+    })
+  );
+}
+
+function decodeMockQueryCursor(
+  cursor: string,
+  sortFingerprint: string,
+): { sortValues: unknown[]; id: string } {
+  let payload: { k?: unknown; s?: unknown; d?: unknown } | null = null;
+  if (typeof cursor === "string" && cursor.startsWith(MOCK_QUERY_CURSOR_PREFIX)) {
+    try {
+      payload = JSON.parse(cursor.slice(MOCK_QUERY_CURSOR_PREFIX.length));
+    } catch {
+      payload = null;
+    }
+  }
+  if (!payload || typeof payload.d !== "string" || !Array.isArray(payload.s)) {
+    throw new Error("Query cursor is not valid: pass the nextCursor of a previous result unchanged.");
+  }
+  if (payload.k !== sortFingerprint) {
+    throw new Error(
+      "Query cursor belongs to a different sort order: a cursor only continues a query with the same sortBy.",
+    );
+  }
+  return { sortValues: payload.s, id: payload.d };
 }
 
 /**
