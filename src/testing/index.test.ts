@@ -955,6 +955,35 @@ describe("mindoodb-app-sdk/testing", () => {
     expect(paged.rows[0].fields).toEqual({ customer: "acme" });
   });
 
+  it("pages through query results with keyset cursors in the mock bridge", async () => {
+    const mock = createMockMindooDBAppBridge({
+      databases: [{ info: { id: "main", title: "Main", capabilities: ["read", "create"] } }],
+    });
+    const session = await mock.bridge.connect();
+    const database = await session.openDatabase("main");
+    for (let i = 0; i < 23; i++) {
+      await database.documents.create({ set: { type: "task", priority: i % 3 } });
+    }
+    const sortBy = [{ field: "priority", direction: "descending" as const }];
+    const full = await database.documents.query({ sortBy, limit: 100 });
+    expect(full.nextCursor).toBeUndefined();
+
+    const ids: string[] = [];
+    let page = await database.documents.query({ sortBy, limit: 5 });
+    ids.push(...page.rows.map((row) => row.docId));
+    while (page.nextCursor) {
+      page = await database.documents.query({ sortBy, limit: 5, after: page.nextCursor });
+      expect(page.total).toBe(23);
+      ids.push(...page.rows.map((row) => row.docId));
+    }
+    expect(ids).toEqual(full.rows.map((row) => row.docId));
+
+    const first = await database.documents.query({ sortBy, limit: 5 });
+    await expect(
+      database.documents.query({ sortBy: [{ field: "priority" }], limit: 5, after: first.nextCursor }),
+    ).rejects.toThrow(/different sort order/);
+  });
+
   it("returns only summary-buffer fields in query rows, like the host", async () => {
     const mock = createMockMindooDBAppBridge({
       databases: [{
