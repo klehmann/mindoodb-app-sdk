@@ -2088,6 +2088,14 @@ export interface MindooDBAppSendInput {
   targetId?: string;
   /** The document the content comes from, passed on to the target as `from`. */
   source?: { databaseId: string; docId: string };
+  /**
+   * With {@link targetId}: keep this app in front. A target that runs already
+   * gets the content without being shown; one that has to start is shown while
+   * it starts and the sender comes back once it took the content. For work the
+   * target does on the sender's behalf, such as Mindoo Mail asking Mindoo Chat
+   * for a meeting room. Older hosts show the target as usual.
+   */
+  background?: boolean;
 }
 
 /**

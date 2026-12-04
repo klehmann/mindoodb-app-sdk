@@ -25,6 +25,7 @@ export interface MindooDBAppSendPayload {
   offers: MindooDBAppContentOffer[];
   files: MindooDBAppSendFilePayload[];
   targetId?: string;
+  background?: boolean;
   source?: { databaseId: string; docId: string };
 }
 
@@ -98,6 +99,7 @@ export async function toSendPayload(input: MindooDBAppSendInput): Promise<Mindoo
     offers,
     files: payloads,
     ...(input.targetId ? { targetId: input.targetId } : {}),
+    ...(input.background === true ? { background: true } : {}),
     ...(input.source?.databaseId && input.source.docId
       ? { source: { databaseId: input.source.databaseId, docId: input.source.docId } }
       : {}),
