@@ -1653,6 +1653,24 @@ export interface MindooDBAppBridgeHostFocusChangedMessage {
   focused: boolean;
 }
 
+/**
+ * Host → app: whether Haven now shows this launch in its small floating window
+ * (see {@link MindooDBAppSession.setFloating}).
+ */
+export interface MindooDBAppBridgeFloatingChangedMessage {
+  protocol: "mindoodb-app-bridge";
+  kind: "floating-changed";
+  floating: boolean;
+}
+
+/** What {@link MindooDBAppSession.setFloating} asks for. */
+export interface MindooDBAppFloatingInput {
+  /** Keep this app visible in a floating window while the user is elsewhere in Haven. */
+  enabled: boolean;
+  /** Width divided by height of the content the app wants to show there (default 4:3). */
+  aspectRatio?: number;
+}
+
 /** Severity of a notice Haven shows for an app. */
 export type MindooDBAppNotificationSeverity = "info" | "warning" | "error";
 
@@ -3796,6 +3814,7 @@ export type MindooDBAppBridgePortMessage =
   | MindooDBAppBridgeShortcutInvokedMessage
   | MindooDBAppBridgeWorkspaceFocusRequestedMessage
   | MindooDBAppBridgeHostFocusChangedMessage
+  | MindooDBAppBridgeFloatingChangedMessage
   | MindooDBAppBridgeAgentInvokeMessage
   | MindooDBAppBridgeAgentResultMessage
   | MindooDBAppBridgeDragOverMessage
@@ -6713,6 +6732,24 @@ export interface MindooDBAppSession {
    * `0px`).
    */
   setEdgeToEdge(enabled: boolean): Promise<boolean>;
+  /**
+   * Ask Haven to keep this app visible in a small floating window while the
+   * user works in another app or another part of Haven, for example during a
+   * call. The frame keeps running either way; this only decides whether it is
+   * shown. Haven moves the frame (it is not reloaded), so the app sees a small
+   * viewport and gets {@link onFloatingChange}`(true)`; it should then show
+   * only what matters (the call), without navigation. The user can hide the
+   * window or go back to the app from its title bar. Ask again with
+   * `enabled: false` when the reason is gone (the call ended).
+   *
+   * Resolves `true` when the host supports it, `false` on older hosts.
+   */
+  setFloating(input: MindooDBAppFloatingInput): Promise<boolean>;
+  /**
+   * Fires when Haven starts or stops showing this launch in the floating
+   * window. Returns an unsubscribe function.
+   */
+  onFloatingChange(listener: (floating: boolean) => void): () => void;
   /**
    * Ask Haven to show a notice. The headline is the app name Haven already
    * knows; `text` is the body. Pass the same `id` to update that notice in

@@ -133,6 +133,8 @@ import type {
   MindooDBAppMenuApi,
   MindooDBAppNotifyInput,
   MindooDBAppBridgeHostFocusChangedMessage,
+  MindooDBAppBridgeFloatingChangedMessage,
+  MindooDBAppFloatingInput,
   MindooDBAppProposeAppInput,
   MindooDBAppProposeAppResult,
   MindooDBAppBooleanExpression,
@@ -4314,6 +4316,8 @@ type MockSessionState = {
   emitThemeChange: (theme: MindooDBAppHostTheme) => void;
   emitViewportChange: (viewport: MindooDBAppViewport) => void;
   isEdgeToEdge: () => boolean;
+  getFloatingRequest: () => MindooDBAppFloatingInput | null;
+  setFloatingShown: (floating: boolean) => void;
   emitUiPreferencesChange: (uiPreferences: MindooDBAppUiPreferences) => void;
   emitLocaleChange: (locale: string) => void;
   emitBeforeClose: () => Promise<void>;
@@ -4444,6 +4448,8 @@ function createMockSessionState(
   const hostFocusListeners = new Set<(focused: boolean) => void>();
   let hostFocused = false;
   let edgeToEdge = false;
+  let floatingRequest: MindooDBAppFloatingInput | null = null;
+  const floatingListeners = new Set<(floating: boolean) => void>();
   const viewportListeners = new Set<(viewport: MindooDBAppViewport) => void>();
   const uiPreferencesListeners = new Set<
     (uiPreferences: MindooDBAppUiPreferences) => void
@@ -5230,6 +5236,16 @@ function createMockSessionState(
       edgeToEdge = enabled;
       return true;
     },
+    async setFloating(input) {
+      floatingRequest = input.enabled ? { ...input } : null;
+      return true;
+    },
+    onFloatingChange(listener) {
+      floatingListeners.add(listener);
+      return () => {
+        floatingListeners.delete(listener);
+      };
+    },
     onHostFocusChange(listener) {
       hostFocusListeners.add(listener);
       return () => {
@@ -5441,6 +5457,12 @@ function createMockSessionState(
     },
     isEdgeToEdge() {
       return edgeToEdge;
+    },
+    getFloatingRequest() {
+      return floatingRequest ? { ...floatingRequest } : null;
+    },
+    setFloatingShown(floating: boolean) {
+      floatingListeners.forEach((listener) => listener(floating));
     },
     emitViewportChange(viewport) {
       launchContext = mergeLaunchContext(launchContext, { viewport });
@@ -5783,6 +5805,10 @@ export interface MockMindooDBAppSessionController {
   emitViewportChange(viewport: MindooDBAppViewport): void;
   /** Whether the app asked for {@link MindooDBAppSession.setEdgeToEdge}. */
   isEdgeToEdge(): boolean;
+  /** What the app last asked for with {@link MindooDBAppSession.setFloating}, or null. */
+  getFloatingRequest(): MindooDBAppFloatingInput | null;
+  /** Tells the app that Haven now shows (or no longer shows) it floating. */
+  emitFloatingChange(floating: boolean): void;
   emitUiPreferencesChange(uiPreferences: MindooDBAppUiPreferences): void;
   emitLocaleChange(locale: string): void;
   /** Runs the app's `onBeforeClose` listeners, as the host does before a teardown. */
@@ -6085,6 +6111,10 @@ export function createMockMindooDBAppSession(
     emitThemeChange: state.emitThemeChange,
     emitViewportChange: state.emitViewportChange,
     isEdgeToEdge: state.isEdgeToEdge,
+    getFloatingRequest: state.getFloatingRequest,
+    emitFloatingChange(floating: boolean) {
+      state.setFloatingShown(floating);
+    },
     emitUiPreferencesChange: state.emitUiPreferencesChange,
     emitLocaleChange: state.emitLocaleChange,
     emitBeforeClose: state.emitBeforeClose,
@@ -6206,6 +6236,8 @@ export interface FakeBridgeHostController {
   emitUiPreferencesChange(uiPreferences: MindooDBAppUiPreferences): void;
   emitLocaleChange(locale: string): void;
   emitHostFocusChange(focused: boolean): void;
+  /** Tells the app that Haven now shows (or no longer shows) it floating. */
+  emitFloatingChange(floating: boolean): void;
   /** Push a live-query result to connected apps, as the Haven host would. */
   emitQueryResult(subscriptionId: string, result: MindooDBAppQueryResult): void;
   /** Push a navigator view-changed event to connected apps. */
@@ -6889,6 +6921,13 @@ export function createFakeBridgeHost(
         return { focused: await state.session.hasHostFocus() };
       case "session.setEdgeToEdge":
         return { enabled: await state.session.setEdgeToEdge(params.enabled === true), viewport: null };
+      case "session.setFloating":
+        return {
+          supported: await state.session.setFloating({
+            enabled: params.enabled === true,
+            ...(typeof params.aspectRatio === "number" ? { aspectRatio: params.aspectRatio } : {}),
+          }),
+        };
       case "notifications.show":
         return await state.session.notify(
           request.params as unknown as MindooDBAppNotifyInput,
@@ -8128,6 +8167,15 @@ export function createFakeBridgeHost(
         protocol: PROTOCOL,
         kind: "locale-changed",
         locale,
+      };
+      connectedPorts.forEach((port) => port.postMessage(payload));
+    },
+    emitFloatingChange(floating) {
+      state.setFloatingShown(floating);
+      const payload: MindooDBAppBridgeFloatingChangedMessage = {
+        protocol: PROTOCOL,
+        kind: "floating-changed",
+        floating,
       };
       connectedPorts.forEach((port) => port.postMessage(payload));
     },

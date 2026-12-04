@@ -1774,3 +1774,63 @@ describe("createMindooDBAppBridge safe area", () => {
     expect(variables.get("--mindoodb-safe-area-top")).toBe("0px");
   });
 });
+
+describe("createMindooDBAppBridge floating window", () => {
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, "window");
+  });
+
+  /** A host that answers `session.setFloating` (or not) and can push floating changes. */
+  function connectTo(launchId: string, supported: boolean) {
+    const requests: unknown[] = [];
+    let hostPort: MessagePort | null = null;
+    const host = {
+      postMessage(_message: unknown, _targetOrigin?: string, transfer?: Transferable[]) {
+        const port = transfer?.[0] as MessagePort;
+        hostPort = port;
+        port.addEventListener("message", (event: MessageEvent<MindooDBAppBridgePortMessage>) => {
+          const message = event.data;
+          if (message.kind !== "request" || message.method !== "session.setFloating") return;
+          requests.push(message.params);
+          port.postMessage(
+            supported
+              ? { protocol: "mindoodb-app-bridge", kind: "success", id: message.id, result: { supported: true } }
+              : {
+                  protocol: "mindoodb-app-bridge",
+                  kind: "error",
+                  id: message.id,
+                  error: { code: "method-not-found", message: "Unknown method." },
+                },
+          );
+        });
+        port.start();
+        port.postMessage({ protocol: "mindoodb-app-bridge", type: "mindoodb-app:connected" });
+      },
+    };
+    Object.defineProperty(globalThis, "window", {
+      value: { parent: host, opener: null, location: { search: `?mindoodbAppLaunchId=${launchId}` }, setTimeout, clearTimeout },
+      configurable: true,
+    });
+    return { requests, hostPort: () => hostPort as MessagePort | null };
+  }
+
+  it("asks the host, drops a bad aspect ratio and reports floating changes", async () => {
+    const { requests, hostPort } = connectTo("launch-float", true);
+    const session = await createMindooDBAppBridge().connect();
+    await expect(session.setFloating({ enabled: true, aspectRatio: 16 / 9 })).resolves.toBe(true);
+    await expect(session.setFloating({ enabled: false, aspectRatio: -1 })).resolves.toBe(true);
+    expect(requests).toEqual([{ enabled: true, aspectRatio: 16 / 9 }, { enabled: false }]);
+
+    const seen: boolean[] = [];
+    session.onFloatingChange((floating) => seen.push(floating));
+    hostPort()?.postMessage({ protocol: "mindoodb-app-bridge", kind: "floating-changed", floating: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(seen).toEqual([true]);
+  });
+
+  it("resolves false on hosts that predate it", async () => {
+    connectTo("launch-float-old", false);
+    const session = await createMindooDBAppBridge().connect();
+    await expect(session.setFloating({ enabled: true })).resolves.toBe(false);
+  });
+});

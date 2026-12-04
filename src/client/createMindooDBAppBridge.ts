@@ -151,6 +151,7 @@ import type {
   MindooDBAppScanAttachmentResult,
   MindooDBAppWritableAttachmentStream,
   MindooDBAppHostShortcutBinding,
+  MindooDBAppFloatingInput,
   MindooDBAppNotifyInput,
   MindooDBAppNotifyResult,
   MindooDBAppDeviceInfo,
@@ -2502,6 +2503,35 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
       }
       throw error;
     }
+  }
+
+  /** Ask Haven to show this launch in its floating window while the user is elsewhere. */
+  async setFloating(input: MindooDBAppFloatingInput): Promise<boolean> {
+    const aspectRatio =
+      typeof input.aspectRatio === "number" && Number.isFinite(input.aspectRatio) && input.aspectRatio > 0
+        ? input.aspectRatio
+        : undefined;
+    try {
+      const result = await this.rpc.call<{ supported?: boolean }>("session.setFloating", {
+        enabled: input.enabled === true,
+        ...(aspectRatio !== undefined ? { aspectRatio } : {}),
+      });
+      return result?.supported === true;
+    } catch (error) {
+      if (isMethodNotFoundError(error)) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  /** Fires when Haven starts or stops showing this launch in its floating window. */
+  onFloatingChange(listener: (floating: boolean) => void) {
+    return this.rpc.addMessageListener((message) => {
+      if (message.kind === "floating-changed") {
+        listener(message.floating === true);
+      }
+    });
   }
 
   /** Fires when the host-focus answer for this launch changes. */
