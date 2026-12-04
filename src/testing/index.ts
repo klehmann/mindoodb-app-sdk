@@ -187,6 +187,7 @@ import { createMockIncomingBridge, createMockSendApps, type MockIncomingBridgeCo
 import { createMockLinks, type MockLinksController } from "./mockLinks";
 import { createMockInk, type MockInkController, type MockInkOptions } from "./mockInk";
 import { createMockLive, type MockLiveController } from "./mockLive";
+import { createMockGuests, type MockGuestsController } from "./mockGuests";
 import { createMockTransfer, type MockTransferController } from "./mockTransfer";
 import { createMockDragHost, type MockDragHostController } from "./mockDragHost";
 import { pageUsers } from "../directoryPaging";
@@ -4337,6 +4338,7 @@ type MockSessionState = {
   links: ReturnType<typeof createMockLinks>;
   sendApps: ReturnType<typeof createMockSendApps>;
   live: ReturnType<typeof createMockLive>;
+  guests: ReturnType<typeof createMockGuests>;
   transfer: ReturnType<typeof createMockTransfer>;
   ink: ReturnType<typeof createMockInk>;
   getPdfSignRequests: () => MindooDBAppPdfSignInput[];
@@ -4406,6 +4408,9 @@ function createMockSessionState(
   const mockLive = createMockLive({
     username: () => launchContext.user.username,
     tenantId: () => launchContext.tenantId,
+    requireLive: (databaseId) => requireCapability(databaseId, "live"),
+  });
+  const mockGuests = createMockGuests({
     requireLive: (databaseId) => requireCapability(databaseId, "live"),
   });
   const mockTransfer = createMockTransfer({
@@ -5111,6 +5116,7 @@ function createMockSessionState(
     links: mockLinks.api,
     apps: mockSendApps.api,
     live: mockLive.api,
+    guests: mockGuests.api,
     transfer: mockTransfer.api,
     ink: mockInk.api,
     // The mock has no viewer page: apps show the content themselves (as on an older Haven).
@@ -5363,6 +5369,7 @@ function createMockSessionState(
     links: mockLinks,
     sendApps: mockSendApps,
     live: mockLive,
+    guests: mockGuests,
     transfer: mockTransfer,
     ink: mockInk,
     setLocalFilesState(state) {
@@ -5857,6 +5864,7 @@ export interface MockMindooDBAppSessionController {
   readonly apps: MockSendAppsController;
   /** `session.live`: messages the app sent, and messages "from others". */
   readonly live: MockLiveController;
+  readonly guests: MockGuestsController;
   /** `session.transfer`: availability, pace and the offers of this session. */
   readonly transfer: MockTransferController;
   /** `session.ink`: what recognition answers, language states, download progress. */
@@ -6136,6 +6144,7 @@ export function createMockMindooDBAppSession(
     links: state.links.controller,
     apps: state.sendApps.controller,
     live: state.live.controller,
+    guests: state.guests.controller,
     transfer: state.transfer.controller,
     ink: state.ink.controller,
     getPdfSignRequests: state.getPdfSignRequests,
@@ -6361,6 +6370,7 @@ export interface FakeBridgeHostController {
   readonly incoming: MockIncomingBridgeController;
   /** `session.live`: messages the app sent, and messages "from others". */
   readonly live: MockLiveController;
+  readonly guests: MockGuestsController;
   /** `session.transfer`: availability, pace and the offers of this session. */
   readonly transfer: MockTransferController;
   /** `session.ink`: what recognition answers, language states, download progress. */
@@ -7989,6 +7999,11 @@ export function createFakeBridgeHost(
           succeed(liveResult.result);
           return;
         }
+        const guestsResult = await state.guests.dispatch(message.method, message.params);
+        if (guestsResult) {
+          succeed(guestsResult.result);
+          return;
+        }
         const transferResult = await state.transfer.dispatch(message.method, message.params, (pushed) => {
           port.postMessage(pushed);
           return true;
@@ -8053,6 +8068,7 @@ export function createFakeBridgeHost(
     apps: state.sendApps.controller,
     incoming: incomingBridge.controller,
     live: state.live.controller,
+    guests: state.guests.controller,
     transfer: state.transfer.controller,
     ink: state.ink.controller,
     drag: dragHost.controller,
@@ -8272,6 +8288,7 @@ export { type MockInkAnswer, type MockInkController, type MockInkOptions } from 
 export { MOCK_HAVEN_LINK_ORIGIN, MOCK_LINK_TENANT_ID, type MockCreatedLink, type MockLinksController } from "./mockLinks";
 export type { MockBridgedIncomingInput, MockIncomingBridgeController, MockSendAppsController, MockSentContent } from "./mockSendApps";
 export { type MockLiveController, type MockLiveSent } from "./mockLive";
+export { type MockGuestsController } from "./mockGuests";
 export { type MockTransferController } from "./mockTransfer";
 export type { MockDragFile, MockDragHostController, MockDragProfile, MockStartedDrag } from "./mockDragHost";
 export {

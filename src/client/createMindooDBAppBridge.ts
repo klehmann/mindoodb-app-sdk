@@ -49,6 +49,7 @@ import { MindooDBAppDatabaseFamiliesApiImpl } from "./families";
 import { MindooDBAppLocalFilesApiImpl } from "./localFiles";
 import { MindooDBAppLinksApiImpl } from "./links";
 import { MindooDBAppLiveApiImpl } from "./live";
+import { MindooDBAppGuestsApiImpl } from "./guests";
 import { MindooDBAppTransferApiImpl } from "./transfer";
 import { MindooDBAppRemindersApiImpl } from "./reminders";
 import { MindooDBAppInkApiImpl } from "./ink";
@@ -2120,6 +2121,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
   public readonly links: MindooDBAppLinksApiImpl;
   public readonly apps: MindooDBAppSendApiImpl;
   public readonly live: MindooDBAppLiveApiImpl;
+  public readonly guests: MindooDBAppGuestsApiImpl;
   public readonly transfer: MindooDBAppTransferApiImpl;
   public readonly localFiles: MindooDBAppLocalFilesApiImpl;
   public readonly accounts: MindooDBAppAccountsApiImpl;
@@ -2161,6 +2163,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
     this.links = new MindooDBAppLinksApiImpl(this.rpc);
     this.apps = new MindooDBAppSendApiImpl(this.rpc);
     this.live = new MindooDBAppLiveApiImpl(this.rpc);
+    this.guests = new MindooDBAppGuestsApiImpl(this.rpc);
     this.transfer = new MindooDBAppTransferApiImpl(this.rpc);
     this.localFiles = new MindooDBAppLocalFilesApiImpl(this.rpc);
     this.accounts = new MindooDBAppAccountsApiImpl(this.rpc);
