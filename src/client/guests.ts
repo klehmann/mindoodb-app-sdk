@@ -19,15 +19,15 @@ export class MindooDBAppGuestsApiImpl implements MindooDBAppGuestsApi {
     return await this.rpc.call<MindooDBAppCallLink>("guests.createCallLink", { ...input });
   }
 
-  async revokeCallLink(ticketId: string): Promise<void> {
-    await this.rpc.call("guests.revokeCallLink", { ticketId });
+  async revokeCallLink(databaseId: string, ticketId: string): Promise<void> {
+    await this.rpc.call("guests.revokeCallLink", { databaseId, ticketId });
   }
 
   async admit(input: MindooDBAppGuestAdmitInput): Promise<{ admissionId: string; expiresAt: number }> {
     return await this.rpc.call<{ admissionId: string; expiresAt: number }>("guests.admit", { ...input });
   }
 
-  async putOut(admissionId: string): Promise<void> {
-    await this.rpc.call("guests.putOut", { admissionId });
+  async putOut(databaseId: string, admissionId: string): Promise<void> {
+    await this.rpc.call("guests.putOut", { databaseId, admissionId });
   }
 }

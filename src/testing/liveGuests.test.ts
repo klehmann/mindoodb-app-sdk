@@ -42,10 +42,10 @@ describe("live sub-channels and guests", () => {
 
     const link = await annaSession.guests.createCallLink({ databaseId: "room", title: "Planning", lobbyPublicKey: "-----BEGIN PUBLIC KEY-----x-----END PUBLIC KEY-----" });
     expect(link.url).toContain("/meet#");
-    const admitted = await annaSession.guests.admit({ ticketId: link.ticketId, guestSigningKey: "k", guestEncryptionKey: "e" });
-    await annaSession.guests.putOut(admitted.admissionId);
+    const admitted = await annaSession.guests.admit({ databaseId: "room", ticketId: link.ticketId, guestSigningKey: "k", guestEncryptionKey: "e" });
+    await annaSession.guests.putOut("room", admitted.admissionId);
     expect(anna.guests.admissions()).toMatchObject([{ admissionId: admitted.admissionId, putOut: true }]);
-    await annaSession.guests.revokeCallLink(link.ticketId);
+    await annaSession.guests.revokeCallLink("room", link.ticketId);
     expect(anna.guests.links()[0]!.revoked).toBe(true);
   });
 

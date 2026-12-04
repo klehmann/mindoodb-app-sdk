@@ -2932,11 +2932,11 @@ export interface MindooDBAppGuestsApi {
   /** A link to knock on calls in `databaseId`. */
   createCallLink(input: MindooDBAppCallLinkInput): Promise<MindooDBAppCallLink>;
   /** Stop a link: nobody can knock with it any more (admitted guests stay until put out). */
-  revokeCallLink(ticketId: string): Promise<void>;
+  revokeCallLink(databaseId: string, ticketId: string): Promise<void>;
   /** Let a guest who knocked in: its own keys, from its knock. */
   admit(input: MindooDBAppGuestAdmitInput): Promise<{ admissionId: string; expiresAt: number }>;
   /** Put an admitted guest out (any member who can read the database may). */
-  putOut(admissionId: string): Promise<void>;
+  putOut(databaseId: string, admissionId: string): Promise<void>;
 }
 
 export interface MindooDBAppCallLinkInput {
@@ -2963,6 +2963,8 @@ export interface MindooDBAppCallLink {
 }
 
 export interface MindooDBAppGuestAdmitInput {
+  /** The room the guest knocked on. */
+  databaseId: string;
   ticketId: string;
   /** The guest's signing key from its knock (SPKI PEM, Ed25519). */
   guestSigningKey: string;

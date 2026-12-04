@@ -29,7 +29,7 @@ export function createMockGuests(options: { requireLive: (databaseId: string) =>
       links.push({ ...link, databaseId: input.databaseId, title: input.title, revoked: false, ...(input.pin ? { pin: input.pin } : {}) });
       return link;
     },
-    async revokeCallLink(ticketId: string) {
+    async revokeCallLink(_databaseId: string, ticketId: string) {
       const link = links.find((entry) => entry.ticketId === ticketId);
       if (link) link.revoked = true;
     },
@@ -42,7 +42,7 @@ export function createMockGuests(options: { requireLive: (databaseId: string) =>
       admissions.push({ admissionId, ticketId: input.ticketId, guestSigningKey: input.guestSigningKey, putOut: false });
       return { admissionId, expiresAt: input.expiresAt ?? Date.now() + 12 * 60 * 60 * 1000 };
     },
-    async putOut(admissionId: string) {
+    async putOut(_databaseId: string, admissionId: string) {
       const admission = admissions.find((entry) => entry.admissionId === admissionId);
       if (admission) admission.putOut = true;
     },
@@ -55,12 +55,12 @@ export function createMockGuests(options: { requireLive: (databaseId: string) =>
       case "guests.createCallLink":
         return { result: await api.createCallLink(input as unknown as MindooDBAppCallLinkInput) };
       case "guests.revokeCallLink":
-        await api.revokeCallLink(String(input.ticketId));
+        await api.revokeCallLink(String(input.databaseId), String(input.ticketId));
         return { result: { ok: true } };
       case "guests.admit":
         return { result: await api.admit(input as unknown as MindooDBAppGuestAdmitInput) };
       case "guests.putOut":
-        await api.putOut(String(input.admissionId));
+        await api.putOut(String(input.databaseId), String(input.admissionId));
         return { result: { ok: true } };
       default:
         return undefined;
