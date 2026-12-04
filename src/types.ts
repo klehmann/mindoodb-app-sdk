@@ -6496,6 +6496,86 @@ export interface MindooDBAppDatabase {
    * used.
    */
   filing(store: string): MindooDBAppFilingApi;
+  /**
+   * Who changed what in this database, as Haven's change feeds show it
+   * (see `activity` in haven-app.json). Requires the `read` capability;
+   * hosts without feeds answer with an empty page.
+   */
+  activity: MindooDBAppActivityApi;
+}
+
+/** One document an activity event touched, with the revisions around the event. */
+export interface MindooDBAppActivityEventDoc {
+  docId: string;
+  /** Revisions the event's first changes were written on top of (empty: created in the event). Pass to `documents.getAtHeads`. */
+  before: MindooDBAppDocumentRevisionId[];
+  /** Revisions of the document right after the event. */
+  after: MindooDBAppDocumentRevisionId[];
+  /** Number of stored changes of this document in the event. */
+  changes: number;
+}
+
+/**
+ * One line of a change feed: changes of one subject (a document as users see
+ * it, e.g. a Word document with its chunks) by one person in one sitting, or
+ * a business event from a field change (`highlight`).
+ */
+export interface MindooDBAppActivityEvent {
+  id: string;
+  subjectDocId: string;
+  /** Id of the `activity.subjects` rule that matched. */
+  kind?: string;
+  /** `create`, `edit`, `delete`, `restore`, a part verb (`comment`) or a field event id (`won`). */
+  verb: string;
+  /** Field snapshot of the subject (`title` and the rule's `fields`). */
+  fields: Record<string, unknown>;
+  actor: {
+    username?: string;
+    displayName?: string;
+    /** The person using the app (from any of their devices). */
+    isMe: boolean;
+  };
+  /** First and last change (trusted time: witness time when witnessed). */
+  from: number;
+  to: number;
+  /** Every change was witnessed by a trusted server. */
+  trusted: boolean;
+  /** Number of stored changes in the event. */
+  changes: number;
+  docs: MindooDBAppActivityEventDoc[];
+  highlight?: boolean;
+}
+
+/** Options for {@link MindooDBAppActivityApi.list}. */
+export interface MindooDBAppActivityListOptions {
+  /** Only events of this subject (the history of one document, deal, …). */
+  subjectDocId?: string;
+  /** Only events whose last change is at or after this time. */
+  since?: number;
+  /** `nextCursor` of the previous page. */
+  cursor?: string | null;
+  /** Default 50, at most 200. */
+  limit?: number;
+  /** Include the person's own changes (default `false`). */
+  includeOwn?: boolean;
+}
+
+export interface MindooDBAppActivityPage {
+  /** Newest first. */
+  events: MindooDBAppActivityEvent[];
+  nextCursor: string | null;
+}
+
+/** `database.activity`. */
+export interface MindooDBAppActivityApi {
+  list(options?: MindooDBAppActivityListOptions): Promise<MindooDBAppActivityPage>;
+  /**
+   * The event behind a link target `changes=<ref>` (`links.onOpened`): which
+   * documents changed and their revisions before and after, so the app can
+   * show and focus the change. `null` when the event is unknown here (feeds
+   * are local to a device).
+   */
+  getChange(ref: string): Promise<MindooDBAppActivityEvent | null>;
 }
 
 /** Request to open a host-owned encrypted channel to a tenant-joined service. */

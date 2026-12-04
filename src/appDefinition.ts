@@ -18,6 +18,7 @@
  */
 
 import { isMindooDBAppSupportsEntry } from "./inspection";
+import { readMindooDBAppActivitySpec, type MindooDBAppActivitySpec } from "./activity";
 
 /**
  * Work Haven may ask an app to do while nobody looks at it, declared in
@@ -257,6 +258,13 @@ export interface MindooDBAppDefinition {
    * `haven_apps_describe`. See {@link MindooDBAppAgentProfile}.
    */
   agent?: MindooDBAppAgentProfile;
+  /**
+   * Whether and how the app's documents appear in Haven's change feeds:
+   * which document types are reported, which belong to which (a Word chunk
+   * to its document), the line templates and what "More" opens. Apps without
+   * it do not take part. See {@link MindooDBAppActivitySpec}.
+   */
+  activity?: MindooDBAppActivitySpec;
 }
 
 /**
@@ -1870,6 +1878,7 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
   const components = readComponents(raw.components, errors);
   const uses = readUses(raw.uses, errors);
   const agent = readAgentProfile(raw.agent, errors);
+  const activity = readMindooDBAppActivitySpec(raw.activity, errors);
   const agentToolPrefix = readOptionalString(raw, "agentToolPrefix", errors);
   if (
     agentToolPrefix !== undefined
@@ -1928,6 +1937,7 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
       ...(uses ? { uses } : {}),
       listing,
       agent,
+      ...(activity ? { activity } : {}),
     },
     errors: [],
   };

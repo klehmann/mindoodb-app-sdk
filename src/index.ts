@@ -259,6 +259,27 @@ export type {
   MindooDBAppSpreadsheetInspection,
 } from "./inspection";
 export {
+  MINDOODB_APP_ACTIVITY_FIELDS_MAX,
+  MINDOODB_APP_ACTIVITY_PARTS_MAX,
+  MINDOODB_APP_ACTIVITY_SUBJECTS_MAX,
+  MINDOODB_APP_ACTIVITY_TEMPLATE_MAX,
+  activityRulesForDatabase,
+  activitySegmentsToText,
+  readMindooDBAppActivitySpec,
+  renderMindooDBAppActivityTemplate,
+  validateMindooDBAppActivitySpec,
+} from "./activity";
+export type {
+  MindooDBAppActivityFieldEvent,
+  MindooDBAppActivityFormat,
+  MindooDBAppActivityMatch,
+  MindooDBAppActivityMatchValue,
+  MindooDBAppActivityPart,
+  MindooDBAppActivitySegment,
+  MindooDBAppActivitySpec,
+  MindooDBAppActivitySubject,
+} from "./activity";
+export {
   MINDOODB_APP_EMBED_EXPORT_MAX_BYTES,
   MINDOODB_APP_EMBED_MESSAGE_DATA_MAX_BYTES,
   MINDOODB_APP_EMBED_MESSAGE_MAX_BYTES,
