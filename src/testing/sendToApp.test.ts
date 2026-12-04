@@ -36,6 +36,8 @@ describe("session.apps", () => {
     expect(payload.offers).toEqual([{ type: "text/markdown", data: "**Offer**" }]);
     expect(payload.files.map((file) => [file.name, file.type, file.data.byteLength])).toEqual([["Offer.pdf", "application/pdf", 4]]);
     expect(payload.source).toEqual({ databaseId: "docs", docId: "d1" });
+    expect(payload.background).toBeUndefined();
+    expect((await toSendPayload({ offers: [{ type: "text/plain", data: "a" }], targetId: "t1", background: true })).background).toBe(true);
   });
 
   it("lists targets and records sends in the mock session (Level 1)", async () => {
