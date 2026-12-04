@@ -2634,6 +2634,17 @@ export interface MindooDBAppBridgeLiveMessageMessage {
   message: MindooDBAppLiveMessage;
 }
 
+/** Host → app: a message on a live sub-channel ({@link MindooDBAppLiveApi.openChannel}). */
+export interface MindooDBAppBridgeLiveSubMessageMessage {
+  protocol: "mindoodb-app-bridge";
+  kind: "live-sub-message";
+  channelId: string;
+  message: MindooDBAppLiveSubMessageWire;
+}
+
+/** {@link MindooDBAppLiveSubMessage} on the bridge: the payload as base64. */
+export type MindooDBAppLiveSubMessageWire = Omit<MindooDBAppLiveSubMessage, "payload"> & { payload: string };
+
 export interface MindooDBAppBridgeLiveStateMessage {
   protocol: "mindoodb-app-bridge";
   kind: "live-state";
@@ -2853,6 +2864,112 @@ export interface MindooDBAppLiveChannel {
  */
 export interface MindooDBAppLiveApi {
   open(options: MindooDBAppLiveOpenOptions): Promise<MindooDBAppLiveChannel>;
+  /**
+   * A sub-channel of the database's live channel that guests from outside the
+   * tenant can use too (mindoodb docs/accesscontrol.md §6.15): `lobby`, where
+   * guests with a call link knock, and `call:<id>` for one call with members
+   * and admitted guests. Older hosts: rejects with `method-not-found`.
+   *
+   * Unlike {@link open} Haven does not encrypt: guests hold no key of the
+   * database, so the app encrypts the payload itself with what both sides have
+   * (a key sealed to the guest, the call's media key). Haven signs every
+   * message with the member's device key and checks the sender of every
+   * message it delivers (see {@link MindooDBAppLiveSubMessage.sender}).
+   */
+  openChannel(options: MindooDBAppLiveSubOpenOptions): Promise<MindooDBAppLiveSubChannel>;
+}
+
+export interface MindooDBAppLiveSubOpenOptions {
+  /** Logical database id (the room). Needs the `live` permission. */
+  databaseId: string;
+  /** `lobby` or `call:<id>` (id: 1 to 64 of A-Z a-z 0-9 _ -). */
+  channel: string;
+}
+
+/** Who sent a sub-channel message, as Haven checked it. */
+export type MindooDBAppLiveSubSender =
+  /** A member: the key is one the directory grants to this user. */
+  | { kind: "member"; username: string }
+  /** A guest knocking with a call link: the key is the one it asks to be admitted with. */
+  | { kind: "knock"; ticketId: string }
+  /** An admitted guest: the key is the one its admission names. */
+  | { kind: "guest"; admissionId: string };
+
+export interface MindooDBAppLiveSubMessage {
+  sender: MindooDBAppLiveSubSender;
+  /** The sender's signing key (SPKI PEM). */
+  signingKey: string;
+  /** The sender's stream: answer it alone with `send(payload, { to: stream })`. */
+  stream?: string;
+  payload: Uint8Array;
+  /** Sent to this stream only. */
+  addressed: boolean;
+  /** The sender's clock (ms epoch); Haven drops messages older than a minute. */
+  sentAt: number;
+}
+
+export interface MindooDBAppLiveSubChannel {
+  readonly channel: string;
+  /** This app's stream on the channel (others answer it with `to`). */
+  readonly streamId: string | undefined;
+  /** Send to everyone on the channel now, or only to one stream (`to`). At most 12 KB. */
+  send(payload: Uint8Array, options?: { to?: string }): Promise<void>;
+  onMessage(handler: (message: MindooDBAppLiveSubMessage) => void): () => void;
+  onState(handler: (state: MindooDBAppLiveState) => void): () => void;
+  readonly state: MindooDBAppLiveState;
+  close(): Promise<void>;
+}
+
+/**
+ * `session.guests`: people outside the tenant in a call (mindoodb
+ * docs/accesscontrol.md §6.15). A call link lets a guest knock on the room's
+ * lobby; a member admits the guest's own key; the guest then joins the call
+ * with that key only. Haven writes the tickets and admissions into the tenant
+ * directory and syncs them. Needs the `live` permission on the database.
+ * Older hosts: rejects with `method-not-found`.
+ */
+export interface MindooDBAppGuestsApi {
+  /** A link to knock on calls in `databaseId`. */
+  createCallLink(input: MindooDBAppCallLinkInput): Promise<MindooDBAppCallLink>;
+  /** Stop a link: nobody can knock with it any more (admitted guests stay until put out). */
+  revokeCallLink(ticketId: string): Promise<void>;
+  /** Let a guest who knocked in: its own keys, from its knock. */
+  admit(input: MindooDBAppGuestAdmitInput): Promise<{ admissionId: string; expiresAt: number }>;
+  /** Put an admitted guest out (any member who can read the database may). */
+  putOut(admissionId: string): Promise<void>;
+}
+
+export interface MindooDBAppCallLinkInput {
+  databaseId: string;
+  /** Shown to the guest. */
+  title: string;
+  /** SPKI PEM (RSA-OAEP) the guest seals its knock to; the app keeps the private half for the room's members. */
+  lobbyPublicKey: string;
+  /** Default: in 24 hours. */
+  expiresAt?: number;
+  /** Not usable before (e.g. 15 minutes before a meeting). */
+  validFrom?: number;
+  /** Optional: a PIN the guest must type; give it to them another way. */
+  pin?: string;
+  /** The inviter's longest call (ms), shown to the guest. */
+  maxCallMs?: number;
+}
+
+export interface MindooDBAppCallLink {
+  ticketId: string;
+  /** The link for the guest (the secrets are after `#`). */
+  url: string;
+  expiresAt: number;
+}
+
+export interface MindooDBAppGuestAdmitInput {
+  ticketId: string;
+  /** The guest's signing key from its knock (SPKI PEM, Ed25519). */
+  guestSigningKey: string;
+  /** The guest's encryption key from its knock (SPKI PEM, RSA-OAEP). */
+  guestEncryptionKey: string;
+  /** Default: in 12 hours; at most 24 hours. */
+  expiresAt?: number;
 }
 
 /**
@@ -3829,6 +3946,7 @@ export type MindooDBAppBridgePortMessage =
   | MindooDBAppBridgeBackgroundTaskRunMessage
   | MindooDBAppBridgeLinkOpenedMessage
   | MindooDBAppBridgeLiveMessageMessage
+  | MindooDBAppBridgeLiveSubMessageMessage
   | MindooDBAppBridgeLiveStateMessage
   | MindooDBAppBridgeTransferProgressMessage
   | MindooDBAppBridgeEmbedEventMessage
@@ -6671,6 +6789,8 @@ export interface MindooDBAppSession {
   apps: MindooDBAppSendApi;
   /** Ephemeral messages per database ("is typing", presence). See {@link MindooDBAppLiveApi}. */
   live: MindooDBAppLiveApi;
+  /** Guests from outside the tenant in calls. See {@link MindooDBAppGuestsApi}. */
+  guests: MindooDBAppGuestsApi;
   /** Files handed directly to another person's device, never stored. See {@link MindooDBAppTransferApi}. */
   transfer: MindooDBAppTransferApi;
   /**
