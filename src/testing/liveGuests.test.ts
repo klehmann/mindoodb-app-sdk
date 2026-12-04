@@ -45,6 +45,14 @@ describe("live sub-channels and guests", () => {
     const admitted = await annaSession.guests.admit({ databaseId: "room", ticketId: link.ticketId, guestSigningKey: "k", guestEncryptionKey: "e" });
     await annaSession.guests.putOut("room", admitted.admissionId);
     expect(anna.guests.admissions()).toMatchObject([{ admissionId: admitted.admissionId, putOut: true }]);
+    const chatGuest = await annaSession.guests.admit({
+      databaseId: "room",
+      ticketId: link.ticketId,
+      guestSigningKey: "k2",
+      guestEncryptionKey: "e2",
+      chat: { groupDocId: "group", readPrefixes: ["m_", "mg_"], writePrefix: "mg_" },
+    });
+    expect(anna.guests.admissions()[1]).toMatchObject({ chat: { groupDocId: "group", writePrefix: `mg_${chatGuest.admissionId}_` } });
     await annaSession.guests.revokeCallLink("room", link.ticketId);
     expect(anna.guests.links()[0]!.revoked).toBe(true);
   });

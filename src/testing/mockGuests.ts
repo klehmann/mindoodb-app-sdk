@@ -11,7 +11,7 @@ export interface MockGuestsController {
   /** Call links the app created (revoked ones too). */
   links(): Array<MindooDBAppCallLink & { databaseId: string; title: string; revoked: boolean; pin?: string }>;
   /** Guests the app admitted (put out ones too). */
-  admissions(): Array<{ admissionId: string; ticketId: string; guestSigningKey: string; putOut: boolean }>;
+  admissions(): Array<{ admissionId: string; ticketId: string; guestSigningKey: string; putOut: boolean; chat?: import("../types").MindooDBAppGuestChatAccess }>;
 }
 
 export function createMockGuests(options: { requireLive: (databaseId: string) => void }) {
@@ -39,7 +39,13 @@ export function createMockGuests(options: { requireLive: (databaseId: string) =>
       }
       counter += 1;
       const admissionId = `mockadmission${String(counter).padStart(8, "0")}`;
-      admissions.push({ admissionId, ticketId: input.ticketId, guestSigningKey: input.guestSigningKey, putOut: false });
+      admissions.push({
+        admissionId,
+        ticketId: input.ticketId,
+        guestSigningKey: input.guestSigningKey,
+        putOut: false,
+        ...(input.chat ? { chat: { ...input.chat, ...(input.chat.writePrefix ? { writePrefix: `${input.chat.writePrefix}${admissionId}_` } : {}) } } : {}),
+      });
       return { admissionId, expiresAt: input.expiresAt ?? Date.now() + 12 * 60 * 60 * 1000 };
     },
     async putOut(_databaseId: string, admissionId: string) {
