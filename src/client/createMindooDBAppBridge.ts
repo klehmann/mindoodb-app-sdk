@@ -158,6 +158,9 @@ import type {
   MindooDBAppDeviceInfo,
   MindooDBAppMediaGateway,
   MindooDBAppFilingApi,
+  MindooDBAppActivityApi,
+  MindooDBAppActivityEvent,
+  MindooDBAppActivityPage,
   MindooDBAppFilingRef,
 } from "../types";
 import { pageUsers } from "../directoryPaging";
@@ -1847,6 +1850,30 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
   }
 
   /** The filing store `store` of this database (folders without changing documents). */
+  get activity(): MindooDBAppActivityApi {
+    const rpc = this.rpc;
+    const databaseId = this.databaseId;
+    return {
+      list: async (options) => {
+        try {
+          return await rpc.call<MindooDBAppActivityPage>("activity.list", { databaseId, ...options });
+        } catch (error) {
+          if (!isMethodNotFoundError(error)) throw error;
+          // Hosts without change feeds.
+          return { events: [], nextCursor: null };
+        }
+      },
+      getChange: async (ref) => {
+        try {
+          return await rpc.call<MindooDBAppActivityEvent | null>("activity.getChange", { databaseId, ref });
+        } catch (error) {
+          if (!isMethodNotFoundError(error)) throw error;
+          return null;
+        }
+      },
+    };
+  }
+
   filing(store: string): MindooDBAppFilingApi {
     if (typeof store !== "string" || !store) {
       throw new Error("database.filing(store): store must be a non-empty string.");

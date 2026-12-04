@@ -92,6 +92,8 @@ import type {
   MindooDBAppOpenDatabaseOptions,
   MindooDBAppDirectoryApi,
   MindooDBAppCalendarApi,
+  MindooDBAppActivityApi,
+  MindooDBAppActivityEvent,
   MindooDBAppMailApi,
   MindooDBAppSecureLink,
   MindooDBAppSecureLinkCreated,
@@ -2944,7 +2946,34 @@ type MockDatabaseMethods = {
   timestamps?: Partial<MindooDBAppTimestampApi>;
   directory?: Partial<MindooDBAppDirectoryApi>;
   calendar?: Partial<MindooDBAppCalendarApi>;
+  activity?: Partial<MindooDBAppActivityApi>;
 };
+
+/** `database.activity` of the mock host: serves the events a test seeded (`activity` in the database definition). */
+function createMockActivity(events: readonly MindooDBAppActivityEvent[]): MindooDBAppActivityApi {
+  const sorted = [...events].sort((a, b) => b.to - a.to || (a.id < b.id ? 1 : -1));
+  return {
+    async list(options = {}) {
+      const limit = Math.max(1, Math.min(200, options.limit ?? 50));
+      const matches = sorted.filter(
+        (event) =>
+          (options.subjectDocId === undefined || event.subjectDocId === options.subjectDocId)
+          && (options.since === undefined || event.to >= options.since)
+          && (options.includeOwn || !event.actor.isMe),
+      );
+      const start = options.cursor ? Number(options.cursor) || 0 : 0;
+      const page = matches.slice(start, start + limit);
+      return {
+        events: structuredClone(page),
+        nextCursor: start + limit < matches.length ? String(start + limit) : null,
+      };
+    },
+    async getChange(ref) {
+      const event = sorted.find((candidate) => candidate.id === ref);
+      return event ? structuredClone(event) : null;
+    },
+  };
+}
 
 /** Lower-case hex SHA-256, or `null` where WebCrypto is unavailable. */
 async function mockSha256Hex(value: string): Promise<string | null> {
@@ -4185,6 +4214,10 @@ function createDatabaseHandle(
     calendar: {
       ...defaultCalendar,
       ...methods.calendar,
+    },
+    activity: {
+      ...createMockActivity(definition.activity ?? []),
+      ...methods.activity,
     },
     mail: {
       ...defaultMail,
@@ -5520,6 +5553,8 @@ export interface MockSeedDocument {
 export interface MockMindooDBAppDatabaseDefinition {
   info: MindooDBAppDatabaseInfo;
   methods?: MockDatabaseMethods;
+  /** Change-feed events `database.activity` serves (newest first by `to`). */
+  activity?: readonly MindooDBAppActivityEvent[];
   /**
    * Documents pre-loaded into the mock database store. Used by
    * `documents.list` / `query` and by the evaluating VirtualView navigator
@@ -7382,6 +7417,18 @@ export function createFakeBridgeHost(
           .directory.excerpt(
             Array.isArray(params.publicKeys) ? params.publicKeys.map(String) : [],
           );
+      case "activity.list":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .activity.list({
+            subjectDocId: typeof params.subjectDocId === "string" ? params.subjectDocId : undefined,
+            since: typeof params.since === "number" ? params.since : undefined,
+            cursor: typeof params.cursor === "string" ? params.cursor : null,
+            limit: typeof params.limit === "number" ? params.limit : undefined,
+            includeOwn: params.includeOwn === true,
+          });
+      case "activity.getChange":
+        return await state.getDatabase(String(params.databaseId)).activity.getChange(String(params.ref ?? ""));
       case "directory.lookupUsers":
         return await state
           .getDatabase(String(params.databaseId))
