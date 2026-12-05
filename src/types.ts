@@ -96,6 +96,37 @@ export type MindooDBAppRuntime = "iframe" | "window";
  */
 export type MindooDBAppHostingMode = "external" | "hosted";
 
+/**
+ * Which product the host is: the standard Haven or a customer build of it (a
+ * Haven "build profile", e.g. a reduced Haven for one customer with its own
+ * name, colours and fixed apps). Read it from
+ * {@link MindooDBAppLaunchContext.hostProfile} to adapt texts, styling or
+ * logic to the customer environment the app runs in.
+ *
+ * The profile is fixed for a Haven build: it does not change while the app runs.
+ */
+export interface MindooDBAppHostProfile {
+  /**
+   * `""` for the standard Haven, otherwise the profile's id, e.g. `"acme"`.
+   * Stable: safe to compare against in app logic.
+   */
+  id: string;
+  /** Product name the user sees, e.g. `"Acme Haven"`. Absent for the standard Haven. */
+  name?: string;
+  /**
+   * Brand colours of the customer build as CSS colours, for apps that adapt
+   * their styling instead of shipping a build per customer. Absent when the
+   * build keeps Haven's own look. {@link MindooDBAppHostTheme.preset} still
+   * names a built-in preset the app knows.
+   */
+  colors?: {
+    /** Main accent (buttons, selection). */
+    primary: string;
+    /** Text/icon colour on top of `primary`. */
+    primaryContrast: string;
+  };
+}
+
 /** Theme mode currently active in the Haven host UI. */
 export type MindooDBAppThemeMode = "light" | "dark";
 
@@ -353,6 +384,13 @@ export interface MindooDBAppLaunchContext {
     username: string;
   };
   licensedProducts?: string[];
+  /**
+   * The product the host is: the standard Haven (`id: ""`) or a customer build
+   * of it. See {@link MindooDBAppHostProfile}; `hostProfileId()` reads the
+   * id with the fallback for hosts predating this field (treat absence as the
+   * standard Haven).
+   */
+  hostProfile?: MindooDBAppHostProfile;
   /**
    * Permissions granted to the app as a whole rather than to one database — currently
    * only `"proposeapps"`. Read this before offering a feature that needs one: the

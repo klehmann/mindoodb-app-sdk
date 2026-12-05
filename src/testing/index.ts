@@ -761,6 +761,7 @@ function createDefaultLaunchContext(
       username: "Test User",
     },
     licensedProducts: [],
+    hostProfile: { id: "" },
     appPermissions: [],
     browserFeatures: {
       popups: false,
