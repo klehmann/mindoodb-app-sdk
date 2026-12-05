@@ -26,7 +26,7 @@ importers:
         version: 29.1.1
       mindoodb:
         specifier: '>=0.0.64'
-        version: 0.0.64
+        version: 0.3.4
       tsup:
         specifier: ^8.5.1
         version: 8.5.1(postcss@8.5.14)(typescript@6.0.3)
@@ -53,9 +53,6 @@ packages:
 
   '@asamuzakjp/nwsapi@2.3.9':
     resolution: {integrity: sha512-n8GuYSrI9bF7FFZ/SjhwevlHc8xaVlb/7HmHelnc/PZXBD2ZR49NnN9sMMuDdEGPeeRQ5d0hqlSlEpgCX3Wl0Q==}
-
-  '@automerge/automerge@3.4.0':
-    resolution: {integrity: sha512-THmghtTNGGt2xsI0pM3o1i3PM8oZKcYFgOj25FOzW7l6e94SQOivNtCwy6xc0I8hVJsQSSotoBNs+yk/9hM2dg==}
 
   '@automerge/automerge@3.5.0':
     resolution: {integrity: sha512-ejbqJWfXWM2QbTcUK/5ugYiQiyOP7LYVAp/RuSvthCc07oek0FClMxEuouuhjrLjVPDSI34RP1ftGc45PF7WRA==}
@@ -808,8 +805,8 @@ packages:
     resolution: {integrity: sha512-9estxqoKL0Lu1QuYfEcoHYgQWEwF0RX71QxCu48j1IHyQ2nwXDSIg4OLtp+Oy5UJ398xcsWGTySttruDe9xShA==}
     engines: {node: '>=22.13.0'}
 
-  mindoodb@0.0.64:
-    resolution: {integrity: sha512-aYigIvqfQ6/sGxCEFr8Xd78hVkOUwnTmb0heh26Spd7Fg9jUIhOBXjXpf+vK3aviaQc5U7Tgqk78w5J0HpGFow==}
+  mindoodb@0.3.4:
+    resolution: {integrity: sha512-Xo3kHn5ZwOu0TEvY2M2CZaedaif7pvBr4h6AsiQAL7ZHQS2fGntoyrz+SQKNQAi6LSx7eyp9ZSNvP4NmCWeicQ==}
     engines: {node: '>=22.13.0'}
     hasBin: true
     peerDependencies:
@@ -1038,10 +1035,6 @@ packages:
     resolution: {integrity: sha512-RYONW2MeafgYlkVOKYKkA/Ag7BmXqgIWCa8t1m0JcxrQg9pI9lEqRhAOruOBCbAohOa/gkCF+iPi9hrgvTzu6Q==}
     engines: {node: '>=20.18.1'}
 
-  uuid@11.1.1:
-    resolution: {integrity: sha512-vIYxrBCC/N/K+Js3qSN88go7kIfNPssr/hHCesKCQNAjmgvYS2oqr69kIufEG+O4+PfezOH4EbIeHCfFov8ZgQ==}
-    hasBin: true
-
   vite@8.0.12:
     resolution: {integrity: sha512-w2dDofOWv2QB09ZITZBsvKTVAlYvPR4IAmrY/v0ir9KvLs0xybR7i48wxhM1/oyBWO34wPns+bPGw5ZrZqDpZg==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -1175,8 +1168,6 @@ snapshots:
   '@asamuzakjp/generational-cache@1.0.1': {}
 
   '@asamuzakjp/nwsapi@2.3.9': {}
-
-  '@automerge/automerge@3.4.0': {}
 
   '@automerge/automerge@3.5.0': {}
 
@@ -1720,7 +1711,7 @@ snapshots:
 
   mindoodb-view-language@0.0.18:
     dependencies:
-      mindoodb: 0.0.64
+      mindoodb: 0.3.4
     transitivePeerDependencies:
       - '@number0/iroh'
       - expo-standard-web-crypto
@@ -1729,11 +1720,10 @@ snapshots:
       - react-native-quick-crypto
       - tweetnacl
 
-  mindoodb@0.0.64:
+  mindoodb@0.3.4:
     dependencies:
-      '@automerge/automerge': 3.4.0
+      '@automerge/automerge': 3.5.0
       minisearch: 7.2.0
-      uuid: 11.1.1
 
   minisearch@7.2.0: {}
 
@@ -1951,8 +1941,6 @@ snapshots:
   undici-types@7.18.2: {}
 
   undici@7.29.1: {}
-
-  uuid@11.1.1: {}
 
   vite@8.0.12(@types/node@25.5.0)(esbuild@0.27.7):
     dependencies:
