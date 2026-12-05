@@ -118,6 +118,15 @@ describe("mindoodb-app-sdk/testing", () => {
     mock.dispose();
   });
 
+  it("records the Haven views the app opens", async () => {
+    const mock = createFakeBridgeHost();
+    mock.install();
+    const session = await createMindooDBAppBridge().connect();
+    await session.openHavenView("sync");
+    expect(mock.openedHavenViews).toEqual(["sync"]);
+    expect((await session.getLaunchContext()).hostProfile).toEqual({ id: "" });
+  });
+
   it("declines proposeApp by default and records what was asked", async () => {
     const mock = createFakeBridgeHost();
     mock.install();
