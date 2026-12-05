@@ -6797,10 +6797,11 @@ export interface MindooDBAppSession {
    */
   getLicensedProducts(): Promise<string[]>;
   /**
-   * Opens one of Haven's own screens as a dialog over this app, e.g. `"sync"` for
-   * a "Synchronize" entry in an app that is Haven's whole UI (a kiosk start app of
-   * a customer build, see {@link MindooDBAppHostProfile}). The app keeps running
-   * underneath; closing the dialog returns to it. Resolves once the dialog shows.
+   * Opens one of Haven's own screens for an app that is Haven's whole UI (a kiosk
+   * start app of a customer build, see {@link MindooDBAppHostProfile}): `"sync"`
+   * shows as a dialog over this app, `"preferences"` as Haven's settings page
+   * (Haven's handle leads back). The app keeps running either way. Resolves once
+   * the screen shows.
    *
    * Rejects with `forbidden` when the host's build hides that screen, and fails on
    * hosts that predate the method: offer such an entry only after a first call
