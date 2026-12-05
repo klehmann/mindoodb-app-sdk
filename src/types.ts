@@ -6513,6 +6513,8 @@ export interface MindooDBAppActivityEventDoc {
   after: MindooDBAppDocumentRevisionId[];
   /** Number of stored changes of this document in the event. */
   changes: number;
+  /** The part's fields its rule keeps (`activity.parts[].fields`), e.g. a node's title. */
+  fields?: Record<string, unknown>;
 }
 
 /**
