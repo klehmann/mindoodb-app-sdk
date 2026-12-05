@@ -54,6 +54,7 @@ import type {
   MindooDBAppJmapSession,
   MindooDBAppDeviceInfo,
   MindooDBAppMediaGateway,
+  MindooDBAppHavenView,
   MindooDBAppLocalFileInfo,
   MindooDBAppLocalFileReader,
   MindooDBAppLocalFilesState,
@@ -761,6 +762,7 @@ function createDefaultLaunchContext(
       username: "Test User",
     },
     licensedProducts: [],
+    hostProfile: { id: "" },
     appPermissions: [],
     browserFeatures: {
       popups: false,
@@ -4338,6 +4340,7 @@ type MockSessionState = {
   getMediaGateway: () => MindooDBAppMediaGateway | null;
   getDevice: () => MindooDBAppDeviceInfo;
   proposedApps: MindooDBAppProposeAppInput[];
+  openedHavenViews: MindooDBAppHavenView[];
   createViewNavigator: (
     input: MindooDBAppCreateViewNavigatorInput,
   ) => Promise<MindooDBAppViewNavigator>;
@@ -4562,6 +4565,7 @@ function createMockSessionState(
   let databaseInfos: MindooDBAppDatabaseInfo[] = [];
   const openSealedChannels = new Map<string, string>();
   const proposedApps: MindooDBAppProposeAppInput[] = [];
+  const openedHavenViews: MindooDBAppHavenView[] = [];
   const appStorage = new Map<string, string>(Object.entries(options.storage ?? {}));
 
   const requireCapability = (
@@ -4945,6 +4949,9 @@ function createMockSessionState(
     },
     async getDevice() {
       return { ...mockDevice };
+    },
+    async openHavenView(view) {
+      openedHavenViews.push(view);
     },
     async proposeApp(input) {
       proposedApps.push({ ...input });
@@ -5375,6 +5382,7 @@ function createMockSessionState(
       return { ...mockDevice };
     },
     proposedApps,
+    openedHavenViews,
     createViewNavigator: session.createViewNavigator,
     openViewNavigator: session.openViewNavigator,
     bridge,
@@ -5811,6 +5819,8 @@ export interface MockMindooDBAppSessionController {
   getLicensedProducts(): string[];
   /** Every `proposeApp` call the app under test made, in order. */
   proposedApps: MindooDBAppProposeAppInput[];
+  /** Every `openHavenView` call the app under test made, in order. */
+  openedHavenViews: MindooDBAppHavenView[];
   listDatabases(): MindooDBAppDatabaseInfo[];
   setDatabases(definitions: MockMindooDBAppDatabaseDefinition[]): void;
   /**
@@ -6142,6 +6152,7 @@ export function createMockMindooDBAppSession(
     setLaunchContext: state.setLaunchContext,
     getLicensedProducts: state.getLicensedProducts,
     proposedApps: state.proposedApps,
+    openedHavenViews: state.openedHavenViews,
     listDatabases: state.listDatabaseInfos,
     setDatabases: state.setDatabases,
     setCapabilities: state.setCapabilities,
@@ -6266,6 +6277,8 @@ export interface FakeBridgeHostController {
   readonly requests: ReadonlyArray<MindooDBAppBridgeRpcRequest>;
   /** Every `apps.propose` call the app under test made, in order. */
   readonly proposedApps: ReadonlyArray<MindooDBAppProposeAppInput>;
+  /** Every `session.openHavenView` call the app under test made, in order. */
+  readonly openedHavenViews: ReadonlyArray<MindooDBAppHavenView>;
   install(): void;
   /**
    * Answers a `mindoodb-app:connect` handshake received some other way than through
@@ -6715,6 +6728,9 @@ export function createFakeBridgeHost(
         return state.getLaunchContext();
       case "session.getLicensedProducts":
         return state.getLicensedProducts();
+      case "session.openHavenView":
+        state.openedHavenViews.push(String(params.view ?? "") as MindooDBAppHavenView);
+        return { ok: true };
       case "session.getMediaGateway":
         return state.getMediaGateway();
       case "session.getDevice":
@@ -8127,6 +8143,9 @@ export function createFakeBridgeHost(
     },
     get proposedApps() {
       return state.proposedApps;
+    },
+    get openedHavenViews() {
+      return state.openedHavenViews;
     },
     install,
     acceptConnection,

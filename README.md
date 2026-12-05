@@ -1631,6 +1631,39 @@ const stopViewport = session.onViewportChange((viewport) => {
 
 Both subscription functions return an unsubscribe callback. Call it during teardown.
 
+### Customer builds of Haven (host profile)
+
+Haven can be built per customer ("build profile"): its own name, colours, fixed apps, sometimes one app as the whole UI. `ctx.hostProfile` tells the app which build it runs in, so one app deployment can adapt its logic or styling instead of being deployed once per customer:
+
+```ts
+import { applyHostProfileColors, hostProfileId } from "mindoodb-app-sdk";
+
+if (hostProfileId(ctx) === "acme") {
+  // customer-specific logic, e.g. Acme's quote templates
+}
+// --haven-profile-primary / --haven-profile-primary-contrast on <html>, if the build has brand colours
+applyHostProfileColors(ctx.hostProfile);
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | `""` for the standard Haven, else the profile id (e.g. `"acme"`). Stable, safe to compare. |
+| `name` | Product name the user sees (e.g. `"Acme Haven"`); absent for the standard Haven. |
+| `colors` | `{ primary, primaryContrast }` CSS colours of the customer build; absent when it keeps Haven's look. |
+| `logo` | The customer's logo as a `data:` URL (e.g. for a desktop background); absent when the build has none. |
+
+An app that is the whole UI of a customer build (Haven's "kiosk" start app) can open Haven's own screens over itself, e.g. from its own menu:
+
+```ts
+try {
+  await session.openHavenView("sync"); // or "preferences"
+} catch {
+  // older host, or the build hides that screen: leave the menu entry out
+}
+```
+
+The profile is fixed for a Haven build and never changes while the app runs. `theme.preset` keeps naming a built-in preset (`"aura"` for a customer theme based on Aura), so apps that only know the built-in presets keep working. Hosts that predate the field send no `hostProfile`; `hostProfileId()` then returns `""`. The mock session reports the standard Haven (`hostProfile: { id: "" }`); pass your own `launchContext.hostProfile` to test a customer build.
+
 ### Full screen on phones (safe areas)
 
 Haven keeps an app's frame clear of the iPhone's Dynamic Island and home indicator. An app with its own top and bottom bars can use the whole screen instead:

@@ -96,6 +96,50 @@ export type MindooDBAppRuntime = "iframe" | "window";
  */
 export type MindooDBAppHostingMode = "external" | "hosted";
 
+/**
+ * Which product the host is: the standard Haven or a customer build of it (a
+ * Haven "build profile", e.g. a reduced Haven for one customer with its own
+ * name, colours and fixed apps). Read it from
+ * {@link MindooDBAppLaunchContext.hostProfile} to adapt texts, styling or
+ * logic to the customer environment the app runs in.
+ *
+ * The profile is fixed for a Haven build: it does not change while the app runs.
+ */
+export interface MindooDBAppHostProfile {
+  /**
+   * `""` for the standard Haven, otherwise the profile's id, e.g. `"acme"`.
+   * Stable: safe to compare against in app logic.
+   */
+  id: string;
+  /** Product name the user sees, e.g. `"Acme Haven"`. Absent for the standard Haven. */
+  name?: string;
+  /**
+   * Brand colours of the customer build as CSS colours, for apps that adapt
+   * their styling instead of shipping a build per customer. Absent when the
+   * build keeps Haven's own look. {@link MindooDBAppHostTheme.preset} still
+   * names a built-in preset the app knows.
+   */
+  colors?: {
+    /** Main accent (buttons, selection). */
+    primary: string;
+    /** Text/icon colour on top of `primary`. */
+    primaryContrast: string;
+  };
+  /**
+   * The customer's logo as a `data:` URL (hosted apps may only load images from
+   * their own origin, `data:` and `blob:`), e.g. for a desktop background.
+   * Absent when the build has none.
+   */
+  logo?: string;
+}
+
+/**
+ * Haven screens an app can open over itself with
+ * {@link MindooDBAppSession.openHavenView}: `"sync"` (sync with servers and
+ * devices), `"preferences"` (identity, devices, language and the other settings).
+ */
+export type MindooDBAppHavenView = "sync" | "preferences";
+
 /** Theme mode currently active in the Haven host UI. */
 export type MindooDBAppThemeMode = "light" | "dark";
 
@@ -353,6 +397,13 @@ export interface MindooDBAppLaunchContext {
     username: string;
   };
   licensedProducts?: string[];
+  /**
+   * The product the host is: the standard Haven (`id: ""`) or a customer build
+   * of it. See {@link MindooDBAppHostProfile}; `hostProfileId()` reads the
+   * id with the fallback for hosts predating this field (treat absence as the
+   * standard Haven).
+   */
+  hostProfile?: MindooDBAppHostProfile;
   /**
    * Permissions granted to the app as a whole rather than to one database — currently
    * only `"proposeapps"`. Read this before offering a feature that needs one: the
@@ -2949,6 +3000,13 @@ export interface MindooDBAppGuestsApi {
    * rotates, so it cannot read what is written afterwards).
    */
   putOut(databaseId: string, admissionId: string): Promise<void>;
+  /**
+   * Move an admitted guest's end, e.g. renew a chat invitation (mindoodb
+   * docs/accesscontrol.md §6.16). Capped to the admission's longest lifetime
+   * from now (90 days for chat invitations); an end in the past ends it.
+   * Returns the end that counts. Older hosts: rejects with `method-not-found`.
+   */
+  extend(databaseId: string, admissionId: string, expiresAt: number): Promise<{ expiresAt: number }>;
 }
 
 export interface MindooDBAppCallLinkInput {
@@ -2965,6 +3023,14 @@ export interface MindooDBAppCallLinkInput {
   pin?: string;
   /** The inviter's longest call (ms), shown to the guest. */
   maxCallMs?: number;
+  /**
+   * `"chat"`: invite one external person into the chat of `databaseId` for
+   * weeks (mindoodb docs/accesscontrol.md §6.16). The link opens haven-ext's
+   * chat page, `pin` is required, the default lifetime is 30 days, and the
+   * tenant policy `guestChats` must allow it. Admit with `chat` access; renew
+   * with {@link MindooDBAppGuestsApi.extend}.
+   */
+  purpose?: "chat";
 }
 
 export interface MindooDBAppCallLink {
@@ -2993,7 +3059,7 @@ export interface MindooDBAppGuestAdmitInput {
    * made for a meeting, never for an existing team chat. Older hosts reject it.
    */
   chat?: MindooDBAppGuestChatAccess;
-  /** Default: in 12 hours; at most 24 hours, with `chat` 31 days. */
+  /** Default: in 12 hours; at most 24 hours, with `chat` 31 days, from a chat invitation 90 days. */
   expiresAt?: number;
 }
 
@@ -3006,6 +3072,12 @@ export interface MindooDBAppGuestChatAccess {
   writePrefix?: string;
   /** With `writePrefix`: attachments on its documents. */
   attachments?: boolean;
+  /**
+   * What the guest reads from (ms): default now. Earlier shares the chat's
+   * history from then on (Haven gives the guest's key the group's earlier key
+   * generations; the server serves nothing written before). For chat invitations.
+   */
+  readFrom?: number;
 }
 
 /**
@@ -6745,6 +6817,18 @@ export interface MindooDBAppSession {
    * that gate features on licensing.
    */
   getLicensedProducts(): Promise<string[]>;
+  /**
+   * Opens one of Haven's own screens for an app that is Haven's whole UI (a kiosk
+   * start app of a customer build, see {@link MindooDBAppHostProfile}): `"sync"`
+   * shows as a dialog over this app, `"preferences"` as Haven's settings page
+   * (Haven's handle leads back). The app keeps running either way. Resolves once
+   * the screen shows.
+   *
+   * Rejects with `forbidden` when the host's build hides that screen, and fails on
+   * hosts that predate the method: offer such an entry only after a first call
+   * succeeded, or catch and hide it.
+   */
+  openHavenView(view: MindooDBAppHavenView): Promise<void>;
   /**
    * The media gateway for calls in the tenant this app runs in, or `null` when
    * there is none (and on hosts that predate the method).
