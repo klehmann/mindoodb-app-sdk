@@ -157,6 +157,7 @@ import type {
   MindooDBAppNotifyResult,
   MindooDBAppDeviceInfo,
   MindooDBAppMediaGateway,
+  MindooDBAppHavenView,
   MindooDBAppFilingApi,
   MindooDBAppActivityApi,
   MindooDBAppActivityEvent,
@@ -2345,6 +2346,10 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
   /** Returns the product names currently licensed in the Haven host. */
   async getLicensedProducts(): Promise<string[]> {
     return await this.rpc.call("session.getLicensedProducts", {});
+  }
+
+  async openHavenView(view: MindooDBAppHavenView): Promise<void> {
+    await this.rpc.call("session.openHavenView", { view });
   }
 
   async getMediaGateway(): Promise<MindooDBAppMediaGateway | null> {

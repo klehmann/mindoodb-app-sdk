@@ -1650,6 +1650,17 @@ applyHostProfileColors(ctx.hostProfile);
 | `id` | `""` for the standard Haven, else the profile id (e.g. `"acme"`). Stable, safe to compare. |
 | `name` | Product name the user sees (e.g. `"Acme Haven"`); absent for the standard Haven. |
 | `colors` | `{ primary, primaryContrast }` CSS colours of the customer build; absent when it keeps Haven's look. |
+| `logo` | The customer's logo as a `data:` URL (e.g. for a desktop background); absent when the build has none. |
+
+An app that is the whole UI of a customer build (Haven's "kiosk" start app) can open Haven's own screens over itself, e.g. from its own menu:
+
+```ts
+try {
+  await session.openHavenView("sync"); // or "preferences"
+} catch {
+  // older host, or the build hides that screen: leave the menu entry out
+}
+```
 
 The profile is fixed for a Haven build and never changes while the app runs. `theme.preset` keeps naming a built-in preset (`"aura"` for a customer theme based on Aura), so apps that only know the built-in presets keep working. Hosts that predate the field send no `hostProfile`; `hostProfileId()` then returns `""`. The mock session reports the standard Haven (`hostProfile: { id: "" }`); pass your own `launchContext.hostProfile` to test a customer build.
 

@@ -125,7 +125,20 @@ export interface MindooDBAppHostProfile {
     /** Text/icon colour on top of `primary`. */
     primaryContrast: string;
   };
+  /**
+   * The customer's logo as a `data:` URL (hosted apps may only load images from
+   * their own origin, `data:` and `blob:`), e.g. for a desktop background.
+   * Absent when the build has none.
+   */
+  logo?: string;
 }
+
+/**
+ * Haven screens an app can open over itself with
+ * {@link MindooDBAppSession.openHavenView}: `"sync"` (sync with servers and
+ * devices), `"preferences"` (identity, devices, language and the other settings).
+ */
+export type MindooDBAppHavenView = "sync" | "preferences";
 
 /** Theme mode currently active in the Haven host UI. */
 export type MindooDBAppThemeMode = "light" | "dark";
@@ -6783,6 +6796,17 @@ export interface MindooDBAppSession {
    * that gate features on licensing.
    */
   getLicensedProducts(): Promise<string[]>;
+  /**
+   * Opens one of Haven's own screens as a dialog over this app, e.g. `"sync"` for
+   * a "Synchronize" entry in an app that is Haven's whole UI (a kiosk start app of
+   * a customer build, see {@link MindooDBAppHostProfile}). The app keeps running
+   * underneath; closing the dialog returns to it. Resolves once the dialog shows.
+   *
+   * Rejects with `forbidden` when the host's build hides that screen, and fails on
+   * hosts that predate the method: offer such an entry only after a first call
+   * succeeded, or catch and hide it.
+   */
+  openHavenView(view: MindooDBAppHavenView): Promise<void>;
   /**
    * The media gateway for calls in the tenant this app runs in, or `null` when
    * there is none (and on hosts that predate the method).
