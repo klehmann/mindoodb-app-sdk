@@ -9,9 +9,16 @@ import type { MindooDBAppCallLink, MindooDBAppCallLinkInput, MindooDBAppGuestAdm
 
 export interface MockGuestsController {
   /** Call links the app created (revoked ones too). */
-  links(): Array<MindooDBAppCallLink & { databaseId: string; title: string; revoked: boolean; pin?: string }>;
+  links(): Array<MindooDBAppCallLink & { databaseId: string; title: string; revoked: boolean; pin?: string; purpose?: "chat" }>;
   /** Guests the app admitted (put out ones too). */
-  admissions(): Array<{ admissionId: string; ticketId: string; guestSigningKey: string; putOut: boolean; chat?: import("../types").MindooDBAppGuestChatAccess }>;
+  admissions(): Array<{
+    admissionId: string;
+    ticketId: string;
+    guestSigningKey: string;
+    putOut: boolean;
+    expiresAt: number;
+    chat?: import("../types").MindooDBAppGuestChatAccess;
+  }>;
 }
 
 export function createMockGuests(options: { requireLive: (databaseId: string) => void }) {
@@ -24,9 +31,18 @@ export function createMockGuests(options: { requireLive: (databaseId: string) =>
       options.requireLive(input.databaseId);
       counter += 1;
       const ticketId = `mockticket${String(counter).padStart(10, "0")}`;
-      const expiresAt = input.expiresAt ?? Date.now() + 24 * 60 * 60 * 1000;
-      const link = { ticketId, url: `https://haven-ext.mindoodb.com/meet#mock.${ticketId}`, expiresAt };
-      links.push({ ...link, databaseId: input.databaseId, title: input.title, revoked: false, ...(input.pin ? { pin: input.pin } : {}) });
+      const chat = input.purpose === "chat";
+      if (chat && !input.pin) throw Object.assign(new Error("A chat invitation needs a PIN."), { name: "invalid-params" });
+      const expiresAt = input.expiresAt ?? Date.now() + (chat ? 30 : 1) * 24 * 60 * 60 * 1000;
+      const link = { ticketId, url: `https://haven-ext.mindoodb.com/${chat ? "chat" : "meet"}#mock.${ticketId}`, expiresAt };
+      links.push({
+        ...link,
+        databaseId: input.databaseId,
+        title: input.title,
+        revoked: false,
+        ...(input.pin ? { pin: input.pin } : {}),
+        ...(chat ? { purpose: "chat" as const } : {}),
+      });
       return link;
     },
     async revokeCallLink(_databaseId: string, ticketId: string) {
@@ -39,18 +55,27 @@ export function createMockGuests(options: { requireLive: (databaseId: string) =>
       }
       counter += 1;
       const admissionId = `mockadmission${String(counter).padStart(8, "0")}`;
+      const expiresAt = input.expiresAt ?? Date.now() + 12 * 60 * 60 * 1000;
       admissions.push({
         admissionId,
         ticketId: input.ticketId,
         guestSigningKey: input.guestSigningKey,
         putOut: false,
+        expiresAt,
         ...(input.chat ? { chat: { ...input.chat, ...(input.chat.writePrefix ? { writePrefix: `${input.chat.writePrefix}${admissionId}_` } : {}) } } : {}),
       });
-      return { admissionId, expiresAt: input.expiresAt ?? Date.now() + 12 * 60 * 60 * 1000 };
+      return { admissionId, expiresAt };
     },
     async putOut(_databaseId: string, admissionId: string) {
       const admission = admissions.find((entry) => entry.admissionId === admissionId);
       if (admission) admission.putOut = true;
+    },
+    async extend(_databaseId: string, admissionId: string, expiresAt: number) {
+      const admission = admissions.find((entry) => entry.admissionId === admissionId && !entry.putOut);
+      if (!admission) throw Object.assign(new Error("unknown admission"), { name: "invalid-params" });
+      const chatInvite = links.find((entry) => entry.ticketId === admission.ticketId)?.purpose === "chat";
+      admission.expiresAt = Math.min(expiresAt, Date.now() + (chatInvite ? 90 : 31) * 24 * 60 * 60 * 1000);
+      return { expiresAt: admission.expiresAt };
     },
   };
 
@@ -68,6 +93,8 @@ export function createMockGuests(options: { requireLive: (databaseId: string) =>
       case "guests.putOut":
         await api.putOut(String(input.databaseId), String(input.admissionId));
         return { result: { ok: true } };
+      case "guests.extend":
+        return { result: await api.extend(String(input.databaseId), String(input.admissionId), Number(input.expiresAt)) };
       default:
         return undefined;
     }

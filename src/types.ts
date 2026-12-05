@@ -3000,6 +3000,13 @@ export interface MindooDBAppGuestsApi {
    * rotates, so it cannot read what is written afterwards).
    */
   putOut(databaseId: string, admissionId: string): Promise<void>;
+  /**
+   * Move an admitted guest's end, e.g. renew a chat invitation (mindoodb
+   * docs/accesscontrol.md §6.16). Capped to the admission's longest lifetime
+   * from now (90 days for chat invitations); an end in the past ends it.
+   * Returns the end that counts. Older hosts: rejects with `method-not-found`.
+   */
+  extend(databaseId: string, admissionId: string, expiresAt: number): Promise<{ expiresAt: number }>;
 }
 
 export interface MindooDBAppCallLinkInput {
@@ -3016,6 +3023,14 @@ export interface MindooDBAppCallLinkInput {
   pin?: string;
   /** The inviter's longest call (ms), shown to the guest. */
   maxCallMs?: number;
+  /**
+   * `"chat"`: invite one external person into the chat of `databaseId` for
+   * weeks (mindoodb docs/accesscontrol.md §6.16). The link opens haven-ext's
+   * chat page, `pin` is required, the default lifetime is 30 days, and the
+   * tenant policy `guestChats` must allow it. Admit with `chat` access; renew
+   * with {@link MindooDBAppGuestsApi.extend}.
+   */
+  purpose?: "chat";
 }
 
 export interface MindooDBAppCallLink {
@@ -3044,7 +3059,7 @@ export interface MindooDBAppGuestAdmitInput {
    * made for a meeting, never for an existing team chat. Older hosts reject it.
    */
   chat?: MindooDBAppGuestChatAccess;
-  /** Default: in 12 hours; at most 24 hours, with `chat` 31 days. */
+  /** Default: in 12 hours; at most 24 hours, with `chat` 31 days, from a chat invitation 90 days. */
   expiresAt?: number;
 }
 
@@ -3057,6 +3072,12 @@ export interface MindooDBAppGuestChatAccess {
   writePrefix?: string;
   /** With `writePrefix`: attachments on its documents. */
   attachments?: boolean;
+  /**
+   * What the guest reads from (ms): default now. Earlier shares the chat's
+   * history from then on (Haven gives the guest's key the group's earlier key
+   * generations; the server serves nothing written before). For chat invitations.
+   */
+  readFrom?: number;
 }
 
 /**
