@@ -55,6 +55,22 @@ describe("live sub-channels and guests", () => {
     expect(anna.guests.admissions()[1]).toMatchObject({ chat: { groupDocId: "group", writePrefix: `mg_${chatGuest.admissionId}_` } });
     await annaSession.guests.revokeCallLink("room", link.ticketId);
     expect(anna.guests.links()[0]!.revoked).toBe(true);
+
+    // A chat invitation: PIN required, the chat page, renewed later.
+    const lobbyPublicKey = "-----BEGIN PUBLIC KEY-----x-----END PUBLIC KEY-----";
+    await expect(annaSession.guests.createCallLink({ databaseId: "room", title: "Projekt", lobbyPublicKey, purpose: "chat" })).rejects.toThrow(/PIN/);
+    const invite = await annaSession.guests.createCallLink({ databaseId: "room", title: "Projekt", lobbyPublicKey, purpose: "chat", pin: "123456" });
+    expect(invite.url).toContain("/chat#");
+    const external = await annaSession.guests.admit({
+      databaseId: "room",
+      ticketId: invite.ticketId,
+      guestSigningKey: "k3",
+      guestEncryptionKey: "e3",
+      chat: { groupDocId: "group", readPrefixes: ["m_", "mg_"], writePrefix: "mg_", readFrom: 0 },
+    });
+    const renewed = await annaSession.guests.extend("room", external.admissionId, Date.now() + 365 * 24 * 60 * 60 * 1000);
+    expect(renewed.expiresAt).toBeLessThanOrEqual(Date.now() + 90 * 24 * 60 * 60 * 1000);
+    expect(renewed.expiresAt).toBeGreaterThan(Date.now() + 89 * 24 * 60 * 60 * 1000);
   });
 
   it("works over the bridge port (Level 2)", async () => {
