@@ -67,14 +67,22 @@ describe("activity block", () => {
           { id: "word", match: { type: "word" }, fields: ["status"] },
           { id: "deal", databases: ["crm"], match: { type: "deal" } },
         ],
-        parts: [{ match: { type: "wordChunk" }, subject: "parentId", databases: ["docs"] }],
+        parts: [
+          { match: { type: "wordChunk" }, subject: "parentId", databases: ["docs"] },
+          { match: { type: "node" }, subject: "rootId", fields: ["subject"] },
+        ],
       },
       "docs",
     );
     expect(rules).toEqual({
       subjects: [{ id: "word", match: { type: "word" }, fields: ["title", "status"] }],
-      parts: [{ match: { type: "wordChunk" }, subject: "parentId" }],
+      parts: [
+        { match: { type: "wordChunk" }, subject: "parentId" },
+        { match: { type: "node" }, subject: "rootId", fields: ["subject"] },
+      ],
     });
+    expect(validateMindooDBAppActivitySpec({ subjects: [{ id: "a", match: { type: "a" } }], parts: [{ match: { type: "x" }, subject: "p", fields: ["bad field!"] }] }).errors[0])
+      .toMatch(/fields/);
   });
 });
 

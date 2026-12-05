@@ -77,6 +77,11 @@ export interface MindooDBAppActivityPart {
   subject: string;
   /** Verb every change of the part counts as for the subject (default `edit`). */
   as?: string;
+  /**
+   * Fields of the part kept with each event (e.g. a node's `subject`), so a
+   * line can name what changed inside the subject: `{partTitles}` in templates.
+   */
+  fields?: string[];
 }
 
 /** The `activity` block of haven-app.json. */
@@ -292,6 +297,8 @@ function readPart(entry: unknown, at: string, errors: string[]): MindooDBAppActi
   if (databases) part.databases = databases;
   const idPrefix = readOptionalId(entry.idPrefix, `${at}.idPrefix`, errors);
   if (idPrefix) part.idPrefix = idPrefix;
+  const fields = readStringList(entry.fields, `${at}.fields`, FIELD_PATTERN, MINDOODB_APP_ACTIVITY_FIELDS_MAX, errors);
+  if (fields) part.fields = fields;
   if (entry.as !== undefined) {
     if (typeof entry.as !== "string" || !VERB_PATTERN.test(entry.as)) {
       errors.push(`${at}.as must be a verb: lowercase letters, digits, "-" or "_".`);
@@ -359,7 +366,7 @@ export function activityRulesForDatabase(
   logicalDatabaseId: string,
 ): {
   subjects: Array<{ id: string; match: MindooDBAppActivityMatch; idPrefix?: string; fields?: string[]; report?: string[]; events?: Array<{ id: string; when: MindooDBAppActivityFieldEvent["when"]; highlight?: boolean }> }>;
-  parts: Array<{ match: MindooDBAppActivityMatch; idPrefix?: string; subject: string; as?: string }>;
+  parts: Array<{ match: MindooDBAppActivityMatch; idPrefix?: string; subject: string; as?: string; fields?: string[] }>;
 } {
   const applies = (databases: string[] | undefined) => !databases || databases.includes(logicalDatabaseId);
   return {
@@ -379,6 +386,7 @@ export function activityRulesForDatabase(
       ...(part.idPrefix ? { idPrefix: part.idPrefix } : {}),
       subject: part.subject,
       ...(part.as ? { as: part.as } : {}),
+      ...(part.fields?.length ? { fields: [...part.fields] } : {}),
     })),
   };
 }
