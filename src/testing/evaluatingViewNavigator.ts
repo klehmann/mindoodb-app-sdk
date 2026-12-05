@@ -148,31 +148,18 @@ function mapTotalMode(
   }
 }
 
-function getCategoryPath(entry: import("mindoodb").VirtualViewEntryData): unknown[] {
-  const path: unknown[] = [];
-  let current: import("mindoodb").VirtualViewEntryData | null = entry.isCategory()
-    ? entry
-    : entry.getParent();
-  while (current && !current.isRoot()) {
-    if (current.isCategory()) path.unshift(current.getCategoryValue());
-    current = current.getParent();
-  }
-  return path;
-}
-
 function serializeEntry(
   navigator: import("mindoodb").VirtualViewNavigator,
-  entry: import("mindoodb").VirtualViewEntryData,
+  entry: import("mindoodb").ViewEntry,
 ): MindooDBAppViewEntry {
-  const parent = entry.getParent();
   return {
     key: entry.getPositionStr(),
     kind: entry.isCategory() ? "category" : "document",
     origin: entry.origin,
     docId: entry.docId,
     level: entry.getLevel(),
-    parentKey: parent && !parent.isRoot() ? parent.getPositionStr() : null,
-    categoryPath: getCategoryPath(entry),
+    parentKey: entry.getParentPositionStr(),
+    categoryPath: entry.getCategoryPath(),
     categoryValue: entry.isCategory() ? entry.getCategoryValue() : null,
     // Category entries carry the totals of total columns, as in Haven.
     columnValues: entry.isCategory() ? { ...entry.getColumnValues(), ...entry.getTotalValues() } : entry.getColumnValues(),
@@ -266,11 +253,11 @@ async function buildVirtualView(
   return view;
 }
 
-function createCoreNavigator(
+async function createCoreNavigator(
   mindoodb: MindoodbVirtualViews,
   view: import("mindoodb").VirtualView,
   options?: MindooDBAppViewNavigatorOpenOptions,
-): import("mindoodb").VirtualViewNavigator {
+): Promise<import("mindoodb").VirtualViewNavigator> {
   const builder = mindoodb.VirtualViewFactory.createNavigator(view);
   const includeCategories = options?.includeCategories ?? true;
   const includeDocuments = options?.includeDocuments ?? true;
@@ -280,13 +267,14 @@ function createCoreNavigator(
   if (options?.hideEmptyCategories) builder.hideEmptyCategories();
 
   if (Array.isArray(options?.rootCategoryPaths) && options.rootCategoryPaths.length > 0) {
-    return createMergedListNavigator(mindoodb, view, options.rootCategoryPaths);
+    return await createMergedListNavigator(mindoodb, view, options.rootCategoryPaths);
   }
   if (Array.isArray(options?.rootCategoryPath) && options.rootCategoryPath.length > 0) {
     builder.fromCategory(options.rootCategoryPath.map((part) => String(part)).join("\\"));
   } else if (options?.rootEntryKey) {
     const temp = mindoodb.VirtualViewFactory.createSimpleNavigator(view);
-    const rootEntry = temp.getPos(options.rootEntryKey);
+    // A view in memory hands out its tree nodes, which fromEntry needs.
+    const rootEntry = (await temp.getPos(options.rootEntryKey)) as import("mindoodb").VirtualViewEntryData | null;
     if (rootEntry) builder.fromEntry(rootEntry);
   }
 
@@ -299,17 +287,17 @@ function createCoreNavigator(
  * builds it. A navigator subclass that walks that list; selection and the
  * other navigator state work as usual, tree positions stay valid tokens.
  */
-function createMergedListNavigator(
+async function createMergedListNavigator(
   mindoodb: MindoodbVirtualViews,
   view: import("mindoodb").VirtualView,
   paths: unknown[][],
-): import("mindoodb").VirtualViewNavigator {
+): Promise<import("mindoodb").VirtualViewNavigator> {
   type Entry = import("mindoodb").VirtualViewEntryData;
   const lookup = mindoodb.VirtualViewFactory.createSimpleNavigator(view);
   const roots: Entry[] = [];
   for (const path of paths) {
     if (!Array.isArray(path) || path.length === 0) continue;
-    const root = lookup.findCategoryEntryByParts(path);
+    const root = (await lookup.findCategoryEntryByParts(path)) as Entry | null;
     if (root && !roots.includes(root)) roots.push(root);
   }
   const seen = new Set<string>();
@@ -330,27 +318,27 @@ function createMergedListNavigator(
     const comparator = roots[0]!.getChildrenComparator();
     list.sort((a, b) => comparator.compare(a.getSortKey(), b.getSortKey()));
   }
-  const indexOf = new Map(list.map((entry, index) => [entry, index]));
+  const indexOfPosition = new Map(list.map((entry, index) => [entry.getPositionStr(), index]));
 
   class MergedListNavigator extends mindoodb.VirtualViewNavigator {
     private index = -1;
-    override getCurrentEntry() {
+    override async getCurrentEntry() {
       return this.index >= 0 ? list[this.index] ?? null : null;
     }
-    override gotoFirst() {
+    override async gotoFirst() {
       this.index = list.length > 0 ? 0 : -1;
       return this.index >= 0;
     }
-    override gotoLast() {
+    override async gotoLast() {
       this.index = list.length - 1;
       return this.index >= 0;
     }
-    override gotoNext() {
+    override async gotoNext() {
       if (this.index + 1 >= list.length) return false;
       this.index++;
       return true;
     }
-    override gotoPrev() {
+    override async gotoPrev() {
       if (this.index <= 0) return false;
       this.index--;
       return true;
@@ -361,24 +349,53 @@ function createMergedListNavigator(
     override gotoPrevSibling() {
       return this.gotoPrev();
     }
-    override gotoParent() {
+    override async gotoParent() {
       return false;
     }
-    override gotoFirstChild() {
+    override async gotoFirstChild() {
       return false;
     }
-    override gotoLastChild() {
+    override async gotoLastChild() {
       return false;
     }
-    override getPos(position: string) {
-      const entry = lookup.getPos(position);
-      return entry && indexOf.has(entry) ? entry : null;
+    override async getPos(position: string) {
+      const index = indexOfPosition.get(position);
+      return index === undefined ? null : list[index]!;
     }
-    override gotoPos(position: string) {
-      const entry = this.getPos(position);
-      if (!entry) return false;
-      this.index = indexOf.get(entry)!;
+    override async gotoPos(position: string) {
+      const index = indexOfPosition.get(position);
+      if (index === undefined) return false;
+      this.index = index;
       return true;
+    }
+    override async gotoNextSelected() {
+      while (await this.gotoNext()) {
+        const entry = list[this.index]!;
+        if (this.isSelected(entry.origin, entry.docId)) return true;
+      }
+      return false;
+    }
+    override async gotoPrevSelected() {
+      while (await this.gotoPrev()) {
+        const entry = list[this.index]!;
+        if (this.isSelected(entry.origin, entry.docId)) return true;
+      }
+      return false;
+    }
+    /** The base class reads its own tree cursor: read the merged list instead. */
+    override async readEntries(options: import("mindoodb").ReadEntriesOptions) {
+      const out: import("mindoodb").ViewEntry[] = [];
+      if (options.count <= 0) return out;
+      const take = () => {
+        const entry = this.index >= 0 ? list[this.index] : undefined;
+        if (entry && (!options.selectedOnly || this.isSelected(entry.origin, entry.docId))) out.push(entry);
+      };
+      const step = options.backwards
+        ? options.selectedOnly ? () => this.gotoPrevSelected() : () => this.gotoPrev()
+        : options.selectedOnly ? () => this.gotoNextSelected() : () => this.gotoNext();
+      if (options.includeCurrent) take();
+      while (out.length < options.count && (await step())) take();
+      return out;
     }
   }
   return new MergedListNavigator(
@@ -395,57 +412,40 @@ function normalizePageLimit(limit?: number): number {
   return Math.max(1, Math.min(1000, Math.trunc(limit ?? 100)));
 }
 
-function pageEntries(
+async function pageEntries(
   navigator: import("mindoodb").VirtualViewNavigator,
   direction: "forward" | "backward",
   options: MindooDBAppViewNavigatorPageOptions = {},
-): MindooDBAppViewNavigatorPageResult {
-  const entries: MindooDBAppViewEntry[] = [];
+): Promise<MindooDBAppViewNavigatorPageResult> {
   const startOk = options.startPosition
-    ? navigator.gotoPos(options.startPosition)
+    ? await navigator.gotoPos(options.startPosition)
     : direction === "forward"
-      ? navigator.gotoFirst()
-      : navigator.gotoLast();
+      ? await navigator.gotoFirst()
+      : await navigator.gotoLast();
   if (!startOk) {
-    return { entries, nextPosition: null, hasMore: false };
+    return { entries: [], nextPosition: null, hasMore: false };
   }
-
-  const moveNext = () => {
-    if (direction === "forward") {
-      return options.selectedOnly ? navigator.gotoNextSelected() : navigator.gotoNext();
-    }
-    return options.selectedOnly ? navigator.gotoPrevSelected() : navigator.gotoPrev();
-  };
-
-  if (options.selectedOnly) {
-    const current = navigator.getCurrentEntry();
-    if (!current || !navigator.isSelected(current.origin, current.docId)) {
-      if (!moveNext()) return { entries, nextPosition: null, hasMore: false };
-    }
-  }
-
+  // The page plus the entry after it (the next page's start), as Haven reads it.
   const limit = normalizePageLimit(options.limit);
-  let nextPosition: string | null = null;
-  let hasMore = false;
-  while (true) {
-    const current = navigator.getCurrentEntry();
-    if (!current) break;
-    entries.push(serializeEntry(navigator, current));
-    if (entries.length >= limit) {
-      hasMore = moveNext();
-      nextPosition = hasMore ? (navigator.getCurrentEntry()?.getPositionStr() ?? null) : null;
-      break;
-    }
-    if (!moveNext()) break;
-  }
-  return { entries, nextPosition, hasMore };
+  const read = await navigator.readEntries({
+    count: limit + 1,
+    backwards: direction === "backward",
+    selectedOnly: options.selectedOnly,
+    includeCurrent: true,
+  });
+  const hasMore = read.length > limit;
+  return {
+    entries: read.slice(0, limit).map((entry) => serializeEntry(navigator, entry)),
+    nextPosition: hasMore ? read[limit]!.getPositionStr() : null,
+    hasMore,
+  };
 }
 
-function resolveEntry(
+async function resolveEntry(
   navigator: import("mindoodb").VirtualViewNavigator,
   entryKey: string,
-): import("mindoodb").VirtualViewEntryData {
-  const entry = navigator.getPos(entryKey);
+): Promise<import("mindoodb").ViewEntry> {
+  const entry = await navigator.getPos(entryKey);
   if (!entry) {
     throw new Error(`Unknown view entry: ${entryKey}`);
   }
@@ -474,7 +474,7 @@ function wrapNavigator(
       return () => updateListeners.delete(listener);
     },
     async getCurrentEntry() {
-      const entry = navigator.getCurrentEntry();
+      const entry = await navigator.getCurrentEntry();
       return entry ? serializeEntry(navigator, entry) : null;
     },
     async gotoFirst() {
@@ -508,11 +508,11 @@ function wrapNavigator(
       return navigator.gotoPos(position);
     },
     async getPos(position) {
-      const entry = navigator.getPos(position);
+      const entry = await navigator.getPos(position);
       return entry ? serializeEntry(navigator, entry) : null;
     },
     async findCategoryEntryByParts(parts) {
-      const entry = navigator.findCategoryEntryByParts(parts);
+      const entry = await navigator.findCategoryEntryByParts(parts);
       return entry ? serializeEntry(navigator, entry) : null;
     },
     async entriesForward(options) {
@@ -569,7 +569,7 @@ function wrapNavigator(
       navigator.expandToLevel(level);
     },
     async isExpanded(entryKey) {
-      const entry = navigator.getPos(entryKey);
+      const entry = await navigator.getPos(entryKey);
       return entry ? navigator.isExpanded(entry) : false;
     },
     async getExpansionState() {
@@ -586,66 +586,60 @@ function wrapNavigator(
       navigator.setExpandedOrCollapsedEntries(new Set(state.entryKeys));
     },
     async childEntries(entryKey, descending) {
-      return navigator
-        .childEntries(resolveEntry(navigator, entryKey), descending)
-        .map((entry) => serializeEntry(navigator, entry));
+      return (await navigator.childEntries(await resolveEntry(navigator, entryKey), descending)).map((entry) => serializeEntry(navigator, entry));
     },
     async childCategories(entryKey, descending) {
-      return navigator
-        .childCategories(resolveEntry(navigator, entryKey), descending)
-        .map((entry) => serializeEntry(navigator, entry));
+      return (await navigator.childCategories(await resolveEntry(navigator, entryKey), descending)).map((entry) => serializeEntry(navigator, entry));
     },
     async childDocuments(entryKey, descending) {
-      return navigator
-        .childDocuments(resolveEntry(navigator, entryKey), descending)
-        .map((entry) => serializeEntry(navigator, entry));
+      return (await navigator.childDocuments(await resolveEntry(navigator, entryKey), descending)).map((entry) => serializeEntry(navigator, entry));
     },
     async childCategoriesByKey(entryKey, key, exact, descending) {
-      return navigator
-        .childCategoriesByKey(
-          resolveEntry(navigator, entryKey),
+      return (
+        await navigator.childCategoriesByKey(
+          await resolveEntry(navigator, entryKey),
           String(key ?? ""),
           Boolean(exact),
           descending,
         )
-        .map((entry) => serializeEntry(navigator, entry));
+      ).map((entry) => serializeEntry(navigator, entry));
     },
     async childDocumentsByKey(entryKey, key, exact, descending) {
-      return navigator
-        .childDocumentsByKey(
-          resolveEntry(navigator, entryKey),
+      return (
+        await navigator.childDocumentsByKey(
+          await resolveEntry(navigator, entryKey),
           String(key ?? ""),
           Boolean(exact),
           descending,
         )
-        .map((entry) => serializeEntry(navigator, entry));
+      ).map((entry) => serializeEntry(navigator, entry));
     },
     async childCategoriesBetween(entryKey, range: MindooDBAppViewNavigatorRangeQuery) {
-      return navigator
-        .childCategoriesBetween(
-          resolveEntry(navigator, entryKey),
+      return (
+        await navigator.childCategoriesBetween(
+          await resolveEntry(navigator, entryKey),
           range.startKey,
           range.endKey,
           range.descending,
         )
-        .map((entry) => serializeEntry(navigator, entry));
+      ).map((entry) => serializeEntry(navigator, entry));
     },
     async childDocumentsBetween(entryKey, range: MindooDBAppViewNavigatorRangeQuery) {
-      return navigator
-        .childDocumentsBetween(
-          resolveEntry(navigator, entryKey),
+      return (
+        await navigator.childDocumentsBetween(
+          await resolveEntry(navigator, entryKey),
           range.startKey,
           range.endKey,
           range.descending,
         )
-        .map((entry) => serializeEntry(navigator, entry));
+      ).map((entry) => serializeEntry(navigator, entry));
     },
     async getSortedDocIds(descending): Promise<MindooDBAppScopedDocId[]> {
-      const page = pageEntries(navigator, descending ? "backward" : "forward", { limit: 1000 });
+      const page = await pageEntries(navigator, descending ? "backward" : "forward", { limit: 1000 });
       return collectSortedDocIds(page.entries);
     },
     async getSortedDocIdsScoped(entryKey, descending): Promise<MindooDBAppScopedDocId[]> {
-      const docs = navigator.childDocuments(resolveEntry(navigator, entryKey), descending);
+      const docs = await navigator.childDocuments(await resolveEntry(navigator, entryKey), descending);
       return docs.map((entry) => ({ origin: entry.origin, docId: entry.docId }));
     },
     async dispose() {
@@ -686,6 +680,6 @@ export async function createEvaluatingViewNavigator(
     documents,
     input.categorizationStyle,
   );
-  const navigator = createCoreNavigator(mindoodb, view, input.options);
+  const navigator = await createCoreNavigator(mindoodb, view, input.options);
   return wrapNavigator(input.definition, navigator);
 }

@@ -63,7 +63,7 @@
   },
   "peerDependencies": {
     "@automerge/automerge": "^3.3.2",
-    "mindoodb": ">=0.3.0"
+    "mindoodb": ">=0.3.4"
   },
   "peerDependenciesMeta": {
     "@automerge/automerge": {
@@ -77,7 +77,7 @@
     "@automerge/automerge": "^3.5.0",
     "@types/node": "25.5.0",
     "jsdom": "^29.0.1",
-    "mindoodb": "^0.3.0",
+    "mindoodb": "^0.3.4",
     "tsup": "^8.5.1",
     "typescript": "^6.0.2",
     "vitest": "^4.1.2"
