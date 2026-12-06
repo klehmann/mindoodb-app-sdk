@@ -2605,6 +2605,55 @@ for (const row of result.rows) {
 - `databaseId` is checked like any other database parameter: the app must be mapped to it with the `read` capability, at every level. Unmapped or view-only ids are rejected with `database-not-found`, a missing capability with `forbidden`.
 - Hydration happens after sorting and paging, so only the returned rows are joined and `total` stays the unpaged match count. Per-slot `limit` is capped at 1000, and a query may carry at most 10 slots in total.
 
+**Facets and totals** — `documents.aggregate()` groups the matching documents by the values of one or more fields, like SQL `GROUP BY`, and returns the document count plus named totals per group. Use it for filter bars with counts ("Open 12 · Done 40"), dashboards, or revenue per region — no view to build, no rows to transfer:
+
+```ts
+const { groups, total } = await db.documents.aggregate({
+  filter: 'v.eq(v.field("type"), "deal")',
+  groupBy: ["region"],
+  totals: {
+    revenue: { op: "sum", field: "amount" },
+    average: { op: "avg", field: "amount" },
+    withAmount: { op: "count", field: "amount" },
+  },
+  orderBy: "count",
+  direction: "descending",
+  limit: 10,
+});
+
+// groups: [{ key: ["Nord"], count: 120, totals: { revenue: 5400, average: 45, withAmount: 120 } }, …]
+// total:  number of matching documents, each counted once
+```
+
+- `groupBy` takes one or more summary fields; `key` holds one value per field. A **list** value puts the document into one group per distinct element (an empty list into none), so `groupBy: ["tags"]` counts documents per tag. A missing or `null` value groups under `null`; `1`, `"1"` and `true` are different groups.
+- `totals`: `sum`, `avg`, `min`, `max` consider only numbers (`avg` divides by the number of documents that have one; a group without any number reports `null`), `count` counts documents whose field has a value (not missing, `null` or `""`).
+- `filter`, `text` and `idPrefix` work as in `documents.query()`, with the same coverage rules and errors (`query-not-supported`, `fulltext-not-enabled`).
+- Groups are ordered by key (default) or by `count`; `limit` keeps the first groups after ordering.
+- On hosts that keep the summary in SQLite (Haven desktop and mobile) one `GROUP BY` query answers it; elsewhere the host groups the matching summary entries. Hosts without `db.aggregate()` support reject the call with `unsupported`.
+
+**Several databases in one result** — `session.queryAcross()` runs one query over several mapped databases and returns their rows in one order, counted and paged together. Each row carries the `origin` of its source (default: the database id):
+
+```ts
+const sources = [
+  { databaseId: "sales" },
+  { databaseId: "archive", filter: 'v.gte(v.field("year"), 2025)', origin: "archive" }, // replaces the query's filter here
+];
+let page = await session.queryAcross(sources, {
+  filter: 'v.eq(v.field("type"), "deal")',
+  sortBy: [{ field: "amount", direction: "descending" }],
+  limit: 50,
+});
+for (const row of page.rows) console.log(row.origin, row.docId, row.fields.amount);
+if (page.nextCursor) {
+  page = await session.queryAcross(sources, { ...sameQuery, after: page.nextCursor });
+}
+```
+
+- Per source, `filter`, `idPrefix` and `text` can replace the query's; `origin` names the source and must be unique.
+- Rows with equal sort values are ordered by document id, then by origin, so the same document id in two databases is two rows. `total` counts the rows of all sources.
+- `include` is not supported (use `documents.query()` on a source for joins). The app needs `read` on every source.
+- Hosts without MindooDB `queryAcross()` reject the call with `unsupported`.
+
 **Live queries** keep a query result up to date. The callback receives the initial result and runs again whenever the result actually changed — the host coalesces bursts of writes and fingerprints results, so you only hear about real changes:
 
 ```ts

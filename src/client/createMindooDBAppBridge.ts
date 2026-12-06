@@ -111,6 +111,9 @@ import type {
   MindooDBAppSharedCalendar,
   MindooDBAppBooleanExpression,
   MindooDBAppDocumentApi,
+  MindooDBAppAggregateRequest,
+  MindooDBAppAggregateResult,
+  MindooDBAppQueryAcrossSource,
   MindooDBAppDocumentQuery,
   MindooDBAppQueryInclude,
   MindooDBAppQueryIncludeSlots,
@@ -1059,6 +1062,14 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
         await this.rpc.call<MindooDBAppQueryResult<TIncludes>>("documents.query", {
           databaseId: this.databaseId,
           query: normalizeDocumentQuery(query),
+        }),
+      aggregate: async (request: MindooDBAppAggregateRequest) =>
+        await this.rpc.call<MindooDBAppAggregateResult>("documents.aggregate", {
+          databaseId: this.databaseId,
+          request: {
+            ...request,
+            ...(request.filter !== undefined ? { filter: normalizeQueryFilter(request.filter) } : {}),
+          },
         }),
       liveQuery: async <TIncludes extends MindooDBAppQueryIncludeSlots>(
         query: MindooDBAppDocumentQuery,
@@ -2416,6 +2427,20 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
   ): Promise<MindooDBAppViewCursorDocumentListResult> {
     return await this.rpc.call("session.listDocumentsSinceViewCursor", {
       cursor,
+    });
+  }
+
+  /** One query over several databases (`documents.queryAcross` RPC). */
+  async queryAcross(
+    sources: MindooDBAppQueryAcrossSource[],
+    query?: Omit<MindooDBAppDocumentQuery, "include">,
+  ): Promise<MindooDBAppQueryResult> {
+    return await this.rpc.call<MindooDBAppQueryResult>("documents.queryAcross", {
+      sources: sources.map(({ filter, ...source }) => ({
+        ...source,
+        ...(filter !== undefined ? { filter: normalizeQueryFilter(filter) } : {}),
+      })),
+      query: normalizeDocumentQuery(query),
     });
   }
 

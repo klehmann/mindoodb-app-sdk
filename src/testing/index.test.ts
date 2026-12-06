@@ -964,6 +964,71 @@ describe("mindoodb-app-sdk/testing", () => {
     expect(paged.rows[0].fields).toEqual({ customer: "acme" });
   });
 
+  it("aggregates groups with counts and totals in the mock bridge", async () => {
+    const mock = createMockMindooDBAppBridge({
+      databases: [{ info: { id: "main", title: "Main", capabilities: ["read", "create"] } }],
+    });
+    const session = await mock.bridge.connect();
+    const database = await session.openDatabase("main");
+    await database.documents.create({ set: { type: "deal", region: "Nord", amount: 100, tags: ["a", "a", "b"] } });
+    await database.documents.create({ set: { type: "deal", region: "Nord", amount: 50, tags: ["a"] } });
+    await database.documents.create({ set: { type: "deal", region: "Süd", amount: "7" } });
+    await database.documents.create({ set: { type: "lead", region: "Nord", amount: 1 } });
+
+    const byRegion = await database.documents.aggregate({
+      filter: 'v.eq(v.field("type"), "deal")',
+      groupBy: ["region"],
+      totals: { sum: { op: "sum", field: "amount" }, avg: { op: "avg", field: "amount" }, n: { op: "count", field: "amount" } },
+    });
+    expect(byRegion.total).toBe(3);
+    expect(byRegion.coverage).toBe("full");
+    expect(byRegion.groups).toEqual([
+      { key: ["Nord"], count: 2, totals: { sum: 150, avg: 75, n: 2 } },
+      { key: ["Süd"], count: 1, totals: { sum: null, avg: null, n: 1 } },
+    ]);
+
+    // A list puts a document into a group per distinct element.
+    const byTag = await database.documents.aggregate({ groupBy: ["tags"], orderBy: "count", direction: "descending" });
+    expect(byTag.groups.map((group) => [group.key[0], group.count])).toEqual([
+      [null, 2],
+      ["a", 2],
+      ["b", 1],
+    ]);
+  });
+
+  it("queries across databases in one order with origins and cursors in the mock bridge", async () => {
+    const mock = createMockMindooDBAppBridge({
+      databases: [
+        { info: { id: "sales", title: "Sales", capabilities: ["read", "create"] } },
+        { info: { id: "archive", title: "Archive", capabilities: ["read", "create"] } },
+      ],
+    });
+    const session = await mock.bridge.connect();
+    const sales = await session.openDatabase("sales");
+    const archive = await session.openDatabase("archive");
+    for (const amount of [10, 20, 30]) await sales.documents.create({ set: { type: "deal", amount } });
+    for (const [amount, year] of [[15, 2020], [25, 2025]]) await archive.documents.create({ set: { type: "deal", amount, year } });
+
+    const sources = [{ databaseId: "sales" }, { databaseId: "archive", filter: 'v.gte(v.field("year"), 2024)', origin: "old" }];
+    const all = await session.queryAcross(sources, { sortBy: [{ field: "amount", direction: "descending" }] });
+    expect(all.total).toBe(4);
+    expect(all.rows.map((row) => [row.origin, row.fields.amount])).toEqual([
+      ["sales", 30],
+      ["old", 25],
+      ["sales", 20],
+      ["sales", 10],
+    ]);
+
+    const seen: string[] = [];
+    let page = await session.queryAcross(sources, { sortBy: [{ field: "amount", direction: "descending" }], limit: 3 });
+    seen.push(...page.rows.map((row) => `${row.origin}/${row.docId}`));
+    while (page.nextCursor) {
+      page = await session.queryAcross(sources, { sortBy: [{ field: "amount", direction: "descending" }], limit: 3, after: page.nextCursor });
+      seen.push(...page.rows.map((row) => `${row.origin}/${row.docId}`));
+    }
+    expect(seen).toEqual(all.rows.map((row) => `${row.origin}/${row.docId}`));
+  });
+
   it("pages through query results with keyset cursors in the mock bridge", async () => {
     const mock = createMockMindooDBAppBridge({
       databases: [{ info: { id: "main", title: "Main", capabilities: ["read", "create"] } }],
