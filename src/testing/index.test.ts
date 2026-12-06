@@ -964,6 +964,38 @@ describe("mindoodb-app-sdk/testing", () => {
     expect(paged.rows[0].fields).toEqual({ customer: "acme" });
   });
 
+  it("aggregates groups with counts and totals in the mock bridge", async () => {
+    const mock = createMockMindooDBAppBridge({
+      databases: [{ info: { id: "main", title: "Main", capabilities: ["read", "create"] } }],
+    });
+    const session = await mock.bridge.connect();
+    const database = await session.openDatabase("main");
+    await database.documents.create({ set: { type: "deal", region: "Nord", amount: 100, tags: ["a", "a", "b"] } });
+    await database.documents.create({ set: { type: "deal", region: "Nord", amount: 50, tags: ["a"] } });
+    await database.documents.create({ set: { type: "deal", region: "Süd", amount: "7" } });
+    await database.documents.create({ set: { type: "lead", region: "Nord", amount: 1 } });
+
+    const byRegion = await database.documents.aggregate({
+      filter: 'v.eq(v.field("type"), "deal")',
+      groupBy: ["region"],
+      totals: { sum: { op: "sum", field: "amount" }, avg: { op: "avg", field: "amount" }, n: { op: "count", field: "amount" } },
+    });
+    expect(byRegion.total).toBe(3);
+    expect(byRegion.coverage).toBe("full");
+    expect(byRegion.groups).toEqual([
+      { key: ["Nord"], count: 2, totals: { sum: 150, avg: 75, n: 2 } },
+      { key: ["Süd"], count: 1, totals: { sum: null, avg: null, n: 1 } },
+    ]);
+
+    // A list puts a document into a group per distinct element.
+    const byTag = await database.documents.aggregate({ groupBy: ["tags"], orderBy: "count", direction: "descending" });
+    expect(byTag.groups.map((group) => [group.key[0], group.count])).toEqual([
+      [null, 2],
+      ["a", 2],
+      ["b", 1],
+    ]);
+  });
+
   it("pages through query results with keyset cursors in the mock bridge", async () => {
     const mock = createMockMindooDBAppBridge({
       databases: [{ info: { id: "main", title: "Main", capabilities: ["read", "create"] } }],

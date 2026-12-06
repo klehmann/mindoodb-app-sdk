@@ -117,6 +117,8 @@ import type {
   MindooDBAppTimestampInput,
   MindooDBAppDocument,
   MindooDBAppDocumentApi,
+  MindooDBAppAggregateRequest,
+  MindooDBAppAggregateResult,
   MindooDBAppDocumentHeadCursorResult,
   MindooDBAppDocumentHistoryEntry,
   MindooDBAppDocumentListQuery,
@@ -1786,6 +1788,97 @@ function mockExpressionToBoolean(value: unknown): boolean {
   return Boolean(value);
 }
 
+/**
+ * `documents.aggregate()` in the mock host: the matching documents (as
+ * `documents.query()` selects them) grouped like the core engine does —
+ * a list value per distinct element, missing/null under `null`, totals over
+ * numbers, `count` of values.
+ */
+function runMockAggregate(
+  rows: MindooDBAppQueryRow[],
+  total: number,
+  request: MindooDBAppAggregateRequest,
+): MindooDBAppAggregateResult {
+  if (!Array.isArray(request.groupBy) || request.groupBy.length === 0) {
+    throw new Error("An aggregation needs at least one groupBy field.");
+  }
+  const totals = Object.entries(request.totals ?? {});
+  const keyPart = (value: unknown) => (value === undefined ? "null" : JSON.stringify(value));
+  const groupValues = (value: unknown): unknown[] => {
+    if (!Array.isArray(value)) return [value === undefined ? null : value];
+    const seen = new Set<string>();
+    return value
+      .map((item) => (item === undefined ? null : item))
+      .filter((item) => !seen.has(keyPart(item)) && Boolean(seen.add(keyPart(item))));
+  };
+  type Acc = { sum: number; min: number | null; max: number | null; n: number };
+  const groups = new Map<string, { key: unknown[]; count: number; accs: Acc[] }>();
+  for (const row of rows) {
+    let combinations: unknown[][] = [[]];
+    for (const field of request.groupBy) {
+      const values = groupValues(getFieldValue(row.fields, field));
+      combinations = combinations.flatMap((prefix) => values.map((value) => [...prefix, value]));
+    }
+    const numbers = totals.map(([, t]) => {
+      const value = getFieldValue(row.fields, t.field);
+      if (t.op === "count") return value === undefined || value === null || value === "" ? null : 1;
+      return typeof value === "number" && Number.isFinite(value) ? value : null;
+    });
+    for (const key of combinations) {
+      const id = key.map(keyPart).join("\u0000");
+      let group = groups.get(id);
+      if (!group) {
+        group = { key, count: 0, accs: totals.map(() => ({ sum: 0, min: null, max: null, n: 0 })) };
+        groups.set(id, group);
+      }
+      group.count += 1;
+      numbers.forEach((number, i) => {
+        if (number === null) return;
+        const acc = group!.accs[i];
+        acc.sum += number;
+        acc.n += 1;
+        acc.min = acc.min === null ? number : Math.min(acc.min, number);
+        acc.max = acc.max === null ? number : Math.max(acc.max, number);
+      });
+    }
+  }
+  const result = [...groups.values()].map(({ key, count, accs }) => ({
+    key,
+    count,
+    totals: Object.fromEntries(
+      totals.map(([name, t], i) => {
+        const acc = accs[i];
+        const value =
+          t.op === "count" ? acc.n
+          : t.op === "sum" ? (acc.n > 0 ? acc.sum : null)
+          : t.op === "avg" ? (acc.n > 0 ? acc.sum / acc.n : null)
+          : t.op === "min" ? acc.min
+          : acc.max;
+        return [name, value];
+      }),
+    ),
+  }));
+  const byKey = (a: { key: unknown[] }, b: { key: unknown[] }) => {
+    for (let i = 0; i < a.key.length; i++) {
+      const result = compareMockQueryValues(a.key[i], b.key[i]);
+      if (result !== 0) return result;
+      const ids = [keyPart(a.key[i]), keyPart(b.key[i])];
+      if (ids[0] !== ids[1]) return ids[0] < ids[1] ? -1 : 1;
+    }
+    return 0;
+  };
+  const descending = request.direction === "descending";
+  result.sort((a, b) => {
+    const order = request.orderBy === "count" ? a.count - b.count : byKey(a, b);
+    return order !== 0 ? (descending ? -order : order) : byKey(a, b);
+  });
+  return {
+    groups: request.limit === undefined ? result : result.slice(0, Math.max(0, request.limit)),
+    total,
+    coverage: "full",
+  };
+}
+
 function compareMockQueryValues(left: unknown, right: unknown) {
   const leftNumber = typeof left === "number" ? left : Number(left);
   const rightNumber = typeof right === "number" ? right : Number(right);
@@ -3267,6 +3360,16 @@ function createDatabaseHandle(
   }
 
   const defaultDocuments: MindooDBAppDocumentApi = {
+    async aggregate(request: MindooDBAppAggregateRequest) {
+      const { rows, total } = runMockDocumentQuery(
+        storedDocuments,
+        definition.info.id,
+        { filter: request.filter, text: request.text, idPrefix: request.idPrefix, limit: Number.MAX_SAFE_INTEGER },
+        peers.getDocuments,
+        summarySetup,
+      );
+      return runMockAggregate(rows, total, request);
+    },
     async query<TIncludes extends MindooDBAppQueryIncludeSlots>(
       query?: MindooDBAppDocumentQuery,
     ) {
@@ -7168,6 +7271,10 @@ export function createFakeBridgeHost(
             (params.config ?? null) as MindooDBAppSummarySetup | null,
           );
         return { ok: true };
+      case "documents.aggregate":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.aggregate(params.request as MindooDBAppAggregateRequest);
       case "documents.query":
         return await state
           .getDatabase(String(params.databaseId))

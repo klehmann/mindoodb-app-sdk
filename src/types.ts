@@ -4723,6 +4723,61 @@ export interface MindooDBAppDocumentQuery {
   fields?: string[];
 }
 
+/** A total per group of {@link MindooDBAppDocumentApi.aggregate}. */
+export interface MindooDBAppAggregateTotal {
+  /**
+   * `sum`, `avg`, `min`, `max`: over the documents whose `field` holds a
+   * number (others are left out; `avg` divides by their count). `count`:
+   * documents whose `field` has a value (not missing, null or "").
+   */
+  op: "sum" | "avg" | "min" | "max" | "count";
+  field: string;
+}
+
+/**
+ * Request of {@link MindooDBAppDocumentApi.aggregate}: the matching
+ * documents grouped by the values of `groupBy`, like SQL `GROUP BY`.
+ */
+export interface MindooDBAppAggregateRequest {
+  /** Which documents count, as in {@link MindooDBAppDocumentQuery.filter}. */
+  filter?: MindooDBAppBooleanExpression | string;
+  /** Full-text restriction, as in {@link MindooDBAppDocumentQuery.text}. */
+  text?: MindooDBAppQueryTextClause;
+  /** Id-prefix restriction, as in {@link MindooDBAppDocumentQuery.idPrefix}. */
+  idPrefix?: string | string[];
+  /**
+   * Summary fields to group by (one or more). A list value puts the
+   * document into one group per distinct element (an empty list into
+   * none); a missing or null value groups under `null`. `1`, `"1"` and
+   * `true` are different groups.
+   */
+  groupBy: string[];
+  /** Named totals computed per group. */
+  totals?: Record<string, MindooDBAppAggregateTotal>;
+  /** Order of the groups: by key (default) or by document count. */
+  orderBy?: "key" | "count";
+  direction?: "ascending" | "descending";
+  /** At most this many groups (after ordering). The host caps it. */
+  limit?: number;
+}
+
+/** One group of {@link MindooDBAppDocumentApi.aggregate}. */
+export interface MindooDBAppAggregateGroup {
+  /** The group's values, one per `groupBy` field. */
+  key: unknown[];
+  /** Number of documents in the group. */
+  count: number;
+  /** The requested totals; `null` when no document of the group had a number. */
+  totals: Record<string, number | null>;
+}
+
+export interface MindooDBAppAggregateResult {
+  groups: MindooDBAppAggregateGroup[];
+  /** Number of matching documents (each counted once, whatever its groups). */
+  total: number;
+  coverage: MindooDBAppQueryCoverage;
+}
+
 /** One result row of a summary-backed document query. */
 export interface MindooDBAppQueryRow<
   TIncludes extends MindooDBAppQueryIncludeSlots = MindooDBAppQueryIncludeSlots,
@@ -4837,6 +4892,18 @@ export interface MindooDBAppDocumentApi {
     query: MindooDBAppDocumentQuery,
     onResult: (result: MindooDBAppQueryResult<TIncludes>) => void,
   ): Promise<MindooDBAppLiveQuerySubscription>;
+  /**
+   * Facets and totals per group of the matching documents, like SQL
+   * `GROUP BY`, answered from the summary buffer on the host (no view to
+   * build): document counts per status, revenue per region, filter bars
+   * with counts. Filters, `text` and `idPrefix` work as in {@link query},
+   * with the same coverage rules (`query-not-supported`,
+   * `fulltext-not-enabled`).
+   *
+   * Requires a host with MindooDB `db.aggregate()` support; older hosts
+   * reject the call with `unsupported`.
+   */
+  aggregate(request: MindooDBAppAggregateRequest): Promise<MindooDBAppAggregateResult>;
   /**
    * Page through the database's changefeed. Pass the returned `nextCursor`
    * back in to resume — this is the primitive for incremental sync and

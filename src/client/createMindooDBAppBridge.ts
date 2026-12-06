@@ -111,6 +111,8 @@ import type {
   MindooDBAppSharedCalendar,
   MindooDBAppBooleanExpression,
   MindooDBAppDocumentApi,
+  MindooDBAppAggregateRequest,
+  MindooDBAppAggregateResult,
   MindooDBAppDocumentQuery,
   MindooDBAppQueryInclude,
   MindooDBAppQueryIncludeSlots,
@@ -1059,6 +1061,14 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
         await this.rpc.call<MindooDBAppQueryResult<TIncludes>>("documents.query", {
           databaseId: this.databaseId,
           query: normalizeDocumentQuery(query),
+        }),
+      aggregate: async (request: MindooDBAppAggregateRequest) =>
+        await this.rpc.call<MindooDBAppAggregateResult>("documents.aggregate", {
+          databaseId: this.databaseId,
+          request: {
+            ...request,
+            ...(request.filter !== undefined ? { filter: normalizeQueryFilter(request.filter) } : {}),
+          },
         }),
       liveQuery: async <TIncludes extends MindooDBAppQueryIncludeSlots>(
         query: MindooDBAppDocumentQuery,
