@@ -113,6 +113,7 @@ import type {
   MindooDBAppDocumentApi,
   MindooDBAppAggregateRequest,
   MindooDBAppAggregateResult,
+  MindooDBAppQueryAcrossSource,
   MindooDBAppDocumentQuery,
   MindooDBAppQueryInclude,
   MindooDBAppQueryIncludeSlots,
@@ -2426,6 +2427,20 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
   ): Promise<MindooDBAppViewCursorDocumentListResult> {
     return await this.rpc.call("session.listDocumentsSinceViewCursor", {
       cursor,
+    });
+  }
+
+  /** One query over several databases (`documents.queryAcross` RPC). */
+  async queryAcross(
+    sources: MindooDBAppQueryAcrossSource[],
+    query?: Omit<MindooDBAppDocumentQuery, "include">,
+  ): Promise<MindooDBAppQueryResult> {
+    return await this.rpc.call<MindooDBAppQueryResult>("documents.queryAcross", {
+      sources: sources.map(({ filter, ...source }) => ({
+        ...source,
+        ...(filter !== undefined ? { filter: normalizeQueryFilter(filter) } : {}),
+      })),
+      query: normalizeDocumentQuery(query),
     });
   }
 

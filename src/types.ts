@@ -4723,6 +4723,24 @@ export interface MindooDBAppDocumentQuery {
   fields?: string[];
 }
 
+/** One database of {@link MindooDBAppSession.queryAcross}. */
+export interface MindooDBAppQueryAcrossSource {
+  /** A database the app is mapped to with the `read` capability. */
+  databaseId: string;
+  /** Replaces the query's `filter` for this source. */
+  filter?: MindooDBAppBooleanExpression | string;
+  /** Replaces the query's `idPrefix` for this source. */
+  idPrefix?: string | string[];
+  /** Replaces the query's `text` clause for this source. */
+  text?: MindooDBAppQueryTextClause;
+  /**
+   * Name of the source in the rows ({@link MindooDBAppQueryRow.origin}) and
+   * the last tie-breaker of the order. Must be unique. Defaults to
+   * `databaseId`.
+   */
+  origin?: string;
+}
+
 /** A total per group of {@link MindooDBAppDocumentApi.aggregate}. */
 export interface MindooDBAppAggregateTotal {
   /**
@@ -4790,6 +4808,11 @@ export interface MindooDBAppQueryRow<
    * Only present when the query had a `text` clause.
    */
   textScore?: number;
+  /**
+   * The source of the row in {@link MindooDBAppSession.queryAcross} (its
+   * `origin`). Absent in single-database queries.
+   */
+  origin?: string;
   /**
    * Related documents fetched through the query's `include` clause, keyed
    * by slot name. Absent when the query carried no `include`, so results
@@ -6926,6 +6949,22 @@ export interface MindooDBAppSession {
    * read-only snapshot of that moment (see {@link MindooDBAppOpenDatabaseOptions}).
    */
   openDatabase(databaseId: string, options?: MindooDBAppOpenDatabaseOptions): Promise<MindooDBAppDatabase>;
+  /**
+   * One ad-hoc query over several databases: the rows of every source in
+   * one order, counted and paged together (`limit`, `offset`, and
+   * `after`/`nextCursor` across all sources), each row tagged with its
+   * source's {@link MindooDBAppQueryRow.origin}. Rows with equal sort values
+   * are ordered by document id, then origin. Filters, sorting, `text` and
+   * projection work as in `documents.query()`; `include` is not supported.
+   * Requires the `read` capability on every source.
+   *
+   * Requires a host with MindooDB `queryAcross()`; older hosts reject the
+   * call with `unsupported`.
+   */
+  queryAcross(
+    sources: MindooDBAppQueryAcrossSource[],
+    query?: Omit<MindooDBAppDocumentQuery, "include">,
+  ): Promise<MindooDBAppQueryResult>;
   /**
    * Legacy polling/delta-sync path: list documents that changed across all
    * granted databases since a view cursor previously obtained from

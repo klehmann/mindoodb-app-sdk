@@ -996,6 +996,39 @@ describe("mindoodb-app-sdk/testing", () => {
     ]);
   });
 
+  it("queries across databases in one order with origins and cursors in the mock bridge", async () => {
+    const mock = createMockMindooDBAppBridge({
+      databases: [
+        { info: { id: "sales", title: "Sales", capabilities: ["read", "create"] } },
+        { info: { id: "archive", title: "Archive", capabilities: ["read", "create"] } },
+      ],
+    });
+    const session = await mock.bridge.connect();
+    const sales = await session.openDatabase("sales");
+    const archive = await session.openDatabase("archive");
+    for (const amount of [10, 20, 30]) await sales.documents.create({ set: { type: "deal", amount } });
+    for (const [amount, year] of [[15, 2020], [25, 2025]]) await archive.documents.create({ set: { type: "deal", amount, year } });
+
+    const sources = [{ databaseId: "sales" }, { databaseId: "archive", filter: 'v.gte(v.field("year"), 2024)', origin: "old" }];
+    const all = await session.queryAcross(sources, { sortBy: [{ field: "amount", direction: "descending" }] });
+    expect(all.total).toBe(4);
+    expect(all.rows.map((row) => [row.origin, row.fields.amount])).toEqual([
+      ["sales", 30],
+      ["old", 25],
+      ["sales", 20],
+      ["sales", 10],
+    ]);
+
+    const seen: string[] = [];
+    let page = await session.queryAcross(sources, { sortBy: [{ field: "amount", direction: "descending" }], limit: 3 });
+    seen.push(...page.rows.map((row) => `${row.origin}/${row.docId}`));
+    while (page.nextCursor) {
+      page = await session.queryAcross(sources, { sortBy: [{ field: "amount", direction: "descending" }], limit: 3, after: page.nextCursor });
+      seen.push(...page.rows.map((row) => `${row.origin}/${row.docId}`));
+    }
+    expect(seen).toEqual(all.rows.map((row) => `${row.origin}/${row.docId}`));
+  });
+
   it("pages through query results with keyset cursors in the mock bridge", async () => {
     const mock = createMockMindooDBAppBridge({
       databases: [{ info: { id: "main", title: "Main", capabilities: ["read", "create"] } }],

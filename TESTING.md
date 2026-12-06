@@ -355,7 +355,7 @@ Useful Level 2 methods:
 - `clearRequestHandler()`
 - `postPortMessage()`
 
-The built-in request handling also covers `documents.query`, `documents.aggregate` and the `documents.liveQuery.*` RPCs against the seeded documents, so `db.documents.query()` / `db.documents.liveQuery()` and `navigator.onDidUpdate()` work end-to-end over the real bridge transport in Level 2 tests.
+The built-in request handling also covers `documents.query`, `documents.aggregate`, `documents.queryAcross` and the `documents.liveQuery.*` RPCs against the seeded documents, so `db.documents.query()` / `db.documents.liveQuery()` and `navigator.onDidUpdate()` work end-to-end over the real bridge transport in Level 2 tests.
 
 ## Browser test host
 

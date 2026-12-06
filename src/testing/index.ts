@@ -119,6 +119,7 @@ import type {
   MindooDBAppDocumentApi,
   MindooDBAppAggregateRequest,
   MindooDBAppAggregateResult,
+  MindooDBAppQueryAcrossSource,
   MindooDBAppDocumentHeadCursorResult,
   MindooDBAppDocumentHistoryEntry,
   MindooDBAppDocumentListQuery,
@@ -1966,6 +1967,8 @@ function runMockDocumentQuery(
   query?: MindooDBAppDocumentQuery,
   resolveDatabase?: MockIncludeDatabaseResolver,
   summarySetup?: MindooDBAppSummarySetup | null,
+  /** Filled with the sort values of the returned rows (queryAcross merges by them). */
+  sortValuesOut?: Map<string, unknown[]>,
 ): MindooDBAppQueryResult {
   const filter =
     typeof query?.filter === "string"
@@ -2067,6 +2070,9 @@ function runMockDocumentQuery(
     last && remaining.length > offset + page.length
       ? encodeMockQueryCursor(sortFingerprint, keyOf(last))
       : undefined;
+  if (sortValuesOut) {
+    for (const match of page) sortValuesOut.set(match.document.id, match.sortValues);
+  }
   const rows: MindooDBAppQueryRow[] = page.map(({ document, textScore }) => ({
     docId: document.id,
     fields: projectMockFields(
@@ -4447,6 +4453,7 @@ type MockSessionState = {
   createViewNavigator: (
     input: MindooDBAppCreateViewNavigatorInput,
   ) => Promise<MindooDBAppViewNavigator>;
+  queryAcross: MindooDBAppSession["queryAcross"];
   openViewNavigator: (
     viewId: string,
     options?: MindooDBAppViewNavigatorOpenOptions,
@@ -5078,6 +5085,77 @@ function createMockSessionState(
       }
       return database;
     },
+    async queryAcross(sources, query) {
+      // Every source queried unpaged, merged by sort values, document id and origin, then paged (host parity).
+      if (sources.length === 0) {
+        throw new Error("A query across databases needs at least one source database.");
+      }
+      const sortBy: MindooDBAppQuerySortKey[] =
+        query?.sortBy && query.sortBy.length > 0
+          ? query.sortBy
+          : query?.text
+            ? [{ special: "textScore", direction: "descending" }]
+            : [];
+      const origins = new Set<string>();
+      const merged: Array<{ row: MindooDBAppQueryRow; sortValues: unknown[]; origin: string }> = [];
+      for (const source of sources) {
+        const origin = source.origin ?? source.databaseId;
+        if (origins.has(origin)) throw new Error(`Duplicate source origin "${origin}".`);
+        origins.add(origin);
+        await session.openDatabase(source.databaseId);
+        const store = databaseDocumentStores.get(source.databaseId)!;
+        const sortValues = new Map<string, unknown[]>();
+        const { limit: _limit, offset: _offset, after: _after, fields: _fields, ...unpaged } = query ?? {};
+        const result = runMockDocumentQuery(
+          store,
+          source.databaseId,
+          {
+            ...unpaged,
+            ...(source.filter !== undefined ? { filter: source.filter } : {}),
+            ...(source.idPrefix !== undefined ? { idPrefix: source.idPrefix } : {}),
+            ...(source.text !== undefined ? { text: source.text } : {}),
+            limit: Number.MAX_SAFE_INTEGER,
+          },
+          databasePeers.getDocuments,
+          null,
+          sortValues,
+        );
+        for (const row of result.rows) merged.push({ row, sortValues: sortValues.get(row.docId) ?? [], origin });
+      }
+      const compare = (
+        a: { sortValues: unknown[]; id: string; origin: string },
+        b: { sortValues: unknown[]; id: string; origin: string },
+      ) => {
+        for (let i = 0; i < sortBy.length; i++) {
+          const result = compareMockQueryValues(a.sortValues[i], b.sortValues[i]);
+          if (result !== 0) return sortBy[i].direction === "descending" ? -result : result;
+        }
+        const byId = a.id.localeCompare(b.id);
+        if (byId !== 0) return byId;
+        return a.origin < b.origin ? -1 : a.origin > b.origin ? 1 : 0;
+      };
+      const keyOf = (entry: (typeof merged)[number]) => ({ sortValues: entry.sortValues, id: entry.row.docId, origin: entry.origin });
+      merged.sort((a, b) => compare(keyOf(a), keyOf(b)));
+      const fingerprint = JSON.stringify(sortBy);
+      let remaining = merged;
+      if (query?.after !== undefined) {
+        const anchor = decodeMockQueryCursor(query.after, fingerprint);
+        const [id, origin] = anchor.id.split("\u0000");
+        remaining = merged.filter((entry) => compare(keyOf(entry), { sortValues: anchor.sortValues, id, origin }) > 0);
+      }
+      const offset = Math.max(0, query?.offset ?? 0);
+      const limit = Math.max(1, query?.limit ?? 200);
+      const page = remaining.slice(offset, offset + limit);
+      const last = page[page.length - 1];
+      const nextCursor =
+        last && remaining.length > offset + page.length
+          ? encodeMockQueryCursor(fingerprint, { sortValues: last.sortValues, id: `${last.row.docId}\u0000${last.origin}` })
+          : undefined;
+      const rows = page.map(({ row, origin }) => ({ ...row, fields: projectMockFields(row.fields, query?.fields), origin }));
+      return nextCursor === undefined
+        ? { rows, total: merged.length, coverage: "full" }
+        : { rows, total: merged.length, coverage: "full", nextCursor };
+    },
     async listDocumentsSinceViewCursor() {
       return {
         items: [] as MindooDBAppScopedDocumentSummary[],
@@ -5487,6 +5565,7 @@ function createMockSessionState(
     proposedApps,
     openedHavenViews,
     createViewNavigator: session.createViewNavigator,
+    queryAcross: session.queryAcross,
     openViewNavigator: session.openViewNavigator,
     bridge,
     session,
@@ -7271,6 +7350,11 @@ export function createFakeBridgeHost(
             (params.config ?? null) as MindooDBAppSummarySetup | null,
           );
         return { ok: true };
+      case "documents.queryAcross":
+        return await state.queryAcross(
+          params.sources as MindooDBAppQueryAcrossSource[],
+          params.query as Omit<MindooDBAppDocumentQuery, "include"> | undefined,
+        );
       case "documents.aggregate":
         return await state
           .getDatabase(String(params.databaseId))
