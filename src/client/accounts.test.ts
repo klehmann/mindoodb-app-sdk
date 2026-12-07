@@ -20,6 +20,13 @@ const unknownMethod = () => {
 };
 
 describe("session.accounts", () => {
+  it("passes the account an app asks for again", async () => {
+    const { rpc, calls } = fakeRpc(() => ({ ok: false, reason: "declined" }));
+    const api = new MindooDBAppAccountsApiImpl(rpc);
+    await api.request({ scopes: ["mail.read"], accountId: "acc-gmx" });
+    expect(calls[0]?.params).toMatchObject({ accountId: "acc-gmx" });
+  });
+
   it("passes requests and JMAP calls to Haven", async () => {
     const { rpc, calls } = fakeRpc((method) =>
       method === "accounts.request" ? { ok: false, reason: "declined" } : { methodResponses: [] },
