@@ -40,6 +40,7 @@ export class MindooDBAppAccountsApiImpl implements MindooDBAppAccountsApi {
         multiple: input.multiple === true,
         kinds: input.kinds ? [...input.kinds] : undefined,
         reason: input.reason,
+        ...(input.accountId ? { accountId: input.accountId } : {}),
       });
     } catch (error) {
       if (isUnknownMethod(error)) {

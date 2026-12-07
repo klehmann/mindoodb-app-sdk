@@ -5286,7 +5286,10 @@ function createMockSessionState(
       },
       async request(input) {
         accountRequests.push({ ...input, scopes: [...input.scopes] });
-        const offered = [...mockAccounts.values()].filter((account) => !input.kinds || input.kinds.includes(account.kind));
+        const matching = [...mockAccounts.values()].filter((account) => !input.kinds || input.kinds.includes(account.kind));
+        // Like Haven: a request for one account offers only that one, when it is there.
+        const hinted = input.accountId ? matching.filter((account) => account.id === input.accountId) : [];
+        const offered = hinted.length ? hinted : matching;
         if (offered.length === 0 && mockAccounts.size === 0) {
           return { ok: false, reason: "unsupported" };
         }

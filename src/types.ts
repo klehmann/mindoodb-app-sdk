@@ -3274,6 +3274,12 @@ export interface MindooDBAppAccountRequestInput {
   kinds?: MindooDBAppAccountKind[];
   /** One sentence the dialog shows, e.g. "To sync your inbox". Max. 200 characters. */
   reason?: string;
+  /**
+   * Ask for this account again (an id from `accounts.list` or an earlier
+   * grant), e.g. after the app lost access to it: the dialog offers only
+   * this account. Haven versions without this hint show the usual list.
+   */
+  accountId?: string;
 }
 
 /**
