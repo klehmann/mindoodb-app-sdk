@@ -45,6 +45,11 @@
       "import": "./dist/vite/index.js",
       "default": "./dist/vite/index.js"
     },
+    "./guest": {
+      "types": "./dist/guest/index.d.ts",
+      "import": "./dist/guest/index.js",
+      "default": "./dist/guest/index.js"
+    },
     "./memory": {
       "types": "./dist/memory/index.d.ts",
       "import": "./dist/memory/index.js",
@@ -52,7 +57,7 @@
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts src/testing/index.ts src/vite/index.ts src/memory/index.ts --format esm --dts --clean --external @automerge/automerge --external mindoodb --tsconfig tsconfig.build.json",
+    "build": "tsup src/index.ts src/testing/index.ts src/vite/index.ts src/memory/index.ts src/guest/index.ts --format esm --dts --clean --external @automerge/automerge --external mindoodb --tsconfig tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",

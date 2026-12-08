@@ -5687,6 +5687,12 @@ export interface MindooDBAppGuestFolderInput extends MindooDBAppGuestFolderConte
   /** Most sign-ins (default 200). */
   maxSignIns?: number;
   secret: MindooDBAppSecureLinkSecret;
+  /**
+   * The app's own guest page for this folder: an `id` of `guest.entries` in
+   * haven-app.json that lists this database. The link then opens that page (from the
+   * app's public origin) in the guest host instead of the generic folder page.
+   */
+  guestEntry?: string;
 }
 
 export interface MindooDBAppGuestFolder {
@@ -5703,6 +5709,8 @@ export interface MindooDBAppGuestFolder {
   expired: boolean;
   /** Hand-ins are the documents whose id starts with this (absent: a folder only to read). */
   uploadPrefix?: string;
+  /** The app's guest page the link opens, if one was chosen. */
+  guestEntry?: string;
   status?: MindooDBAppSecureLinkStatus;
 }
 

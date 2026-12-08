@@ -1,0 +1,237 @@
+/**
+ * `mindoodb-app-sdk/guest`: the entry point for an app's guest pages.
+ *
+ * A guest page is a page of the app that a person outside the tenant opens through a
+ * guest link (a speaker's folder, a client's document list). The guest host
+ * (haven-ext) asks for the PIN, signs in with the link's tickets and shows the page
+ * in a frame under its own header; the page talks to the host through
+ * {@link connectGuest}. The page never sees keys, the PIN or tokens: it reads the
+ * one document the link opens and hands in new documents for the team.
+ *
+ * Declare the page in haven-app.json (`guest.entries`) and issue links with
+ * `db.guestFolders.create({ guestEntry })`; see "Guest pages" in the README.
+ */
+import {
+  MINDOODB_GUEST_HOST_ORIGINS,
+  MINDOODB_GUEST_PROTOCOL,
+  isLoopbackOrigin,
+  isMindooDBGuestMessage,
+  type MindooDBGuestContext,
+  type MindooDBGuestErrorCode,
+  type MindooDBGuestEvent,
+  type MindooDBGuestMethod,
+  type MindooDBGuestResponse,
+} from "./protocol";
+
+export * from "./protocol";
+
+export interface MindooDBGuestAttachmentInfo {
+  name: string;
+  type: string;
+  size: number;
+}
+
+/** The document the link opens, decrypted by the host. */
+export interface MindooDBGuestDocument {
+  /** The app's own fields, as the team wrote them. */
+  data: Record<string, unknown>;
+  attachments: MindooDBGuestAttachmentInfo[];
+  /** ISO date-time of the last change the host knows. */
+  updatedAt?: string;
+}
+
+export interface MindooDBGuestFile {
+  name: string;
+  type: string;
+  data: Uint8Array | ArrayBuffer | Blob;
+}
+
+/** A new document for the team, in the app's own format. */
+export interface MindooDBGuestDepositInput {
+  /** The app's document type (`speaker.slides`): letters, digits, `.`, `_`, `-`, at most 80. */
+  type: string;
+  /** Plain JSON, at most 256 KB. `type`, `delivery`, `receivedAt` and `_…` are set by MindooDB. */
+  fields: Record<string, unknown>;
+  attachments?: MindooDBGuestFile[];
+}
+
+export interface MindooDBGuestQuota {
+  docs: number;
+  maxDocs: number;
+  bytes: number;
+  maxBytes?: number;
+}
+
+export class MindooDBGuestError extends Error {
+  constructor(readonly code: MindooDBGuestErrorCode, message: string) {
+    super(message);
+    this.name = "MindooDBGuestError";
+  }
+}
+
+export interface MindooDBGuestConnection {
+  /** What the host vouches for; also available as `connection.initialContext`. */
+  context(): Promise<MindooDBGuestContext>;
+  readonly initialContext: MindooDBGuestContext;
+  read: {
+    /** The document the link opens (needs `read`). */
+    document(): Promise<MindooDBGuestDocument>;
+    /** One file of that document, by name. */
+    attachment(name: string): Promise<Uint8Array>;
+  };
+  deposit: {
+    /** Hands in a new document, sealed for the team (needs `deposit`). Answers its id. */
+    send(input: MindooDBGuestDepositInput): Promise<{ id: string }>;
+    /** How much the link still takes. */
+    quota(): Promise<MindooDBGuestQuota>;
+  };
+  onThemeChange(listener: (theme: MindooDBGuestContext["theme"]) => void): () => void;
+  onLocaleChange(listener: (locale: string) => void): () => void;
+  /** The host ended the session (signed out, link expired or revoked). */
+  onEnded(listener: (reason: string) => void): () => void;
+  close(): void;
+}
+
+export interface ConnectGuestOptions {
+  /**
+   * Further host origins to trust, e.g. a self-hosted haven-ext. The page trusts
+   * haven-ext.mindoodb.com, and loopback hosts while it runs on loopback itself.
+   */
+  hostOrigins?: string[];
+  /** How long to wait for the host, in ms (default 10000). */
+  timeoutMs?: number;
+  /** For tests: the window to talk to and listen on. */
+  window?: Window;
+}
+
+/**
+ * Connects the guest page to the guest host around it. Rejects with code `no-host`
+ * when the page is not inside a trusted host (opened directly, or framed by another
+ * site), so the page can show a hint instead of an empty view.
+ */
+export function connectGuest(options: ConnectGuestOptions = {}): Promise<MindooDBGuestConnection> {
+  const win = options.window ?? window;
+  const parent = win.parent;
+  if (!parent || parent === win) {
+    return Promise.reject(new MindooDBGuestError("no-host", "This page opens through a guest link."));
+  }
+  const trusted = new Set([...MINDOODB_GUEST_HOST_ORIGINS, ...(options.hostOrigins ?? [])]);
+  const selfLoopback = isLoopbackOrigin(win.location.origin);
+  const isTrusted = (origin: string) => trusted.has(origin) || (selfLoopback && isLoopbackOrigin(origin));
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      win.removeEventListener("message", onMessage);
+      reject(new MindooDBGuestError("no-host", "No guest host answered."));
+    }, options.timeoutMs ?? 10_000);
+    function onMessage(event: MessageEvent) {
+      if (event.source !== parent || !isMindooDBGuestMessage(event.data) || event.data.kind !== "connect") {
+        return;
+      }
+      if (!isTrusted(event.origin)) {
+        return;
+      }
+      const port = event.ports[0];
+      const context = (event.data as { context?: MindooDBGuestContext }).context;
+      if (!port || !context) {
+        return;
+      }
+      clearTimeout(timer);
+      win.removeEventListener("message", onMessage);
+      resolve(createConnection(port, context));
+    }
+    win.addEventListener("message", onMessage);
+    parent.postMessage({ mindoodbGuest: MINDOODB_GUEST_PROTOCOL, kind: "hello" }, "*");
+  });
+}
+
+async function fileBytes(data: MindooDBGuestFile["data"]): Promise<Uint8Array> {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return new Uint8Array(await data.arrayBuffer());
+}
+
+function createConnection(port: MessagePort, initialContext: MindooDBGuestContext): MindooDBGuestConnection {
+  let nextId = 1;
+  let ended: string | null = null;
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
+  const listeners = { theme: new Set<(v: never) => void>(), locale: new Set<(v: never) => void>(), ended: new Set<(v: never) => void>() };
+  let context = initialContext;
+
+  port.onmessage = (event: MessageEvent) => {
+    const message = event.data as MindooDBGuestResponse & Partial<MindooDBGuestEvent>;
+    if (typeof message?.event === "string") {
+      if (message.event === "theme" && (message.data === "light" || message.data === "dark")) {
+        context = { ...context, theme: message.data };
+      } else if (message.event === "locale" && typeof message.data === "string") {
+        context = { ...context, locale: message.data };
+      } else if (message.event === "ended") {
+        ended = typeof message.data === "string" ? message.data : "ended";
+        for (const entry of pending.values()) entry.reject(new MindooDBGuestError("ended", ended));
+        pending.clear();
+      }
+      for (const listener of listeners[message.event as keyof typeof listeners] ?? []) {
+        (listener as (value: unknown) => void)(message.data);
+      }
+      return;
+    }
+    const entry = pending.get(message?.id);
+    if (!entry) return;
+    pending.delete(message.id);
+    if (message.error) entry.reject(new MindooDBGuestError(message.error.code, message.error.message));
+    else entry.resolve(message.result);
+  };
+  port.start?.();
+
+  function call<T>(method: MindooDBGuestMethod, params?: unknown, transfer: Transferable[] = []): Promise<T> {
+    if (ended) return Promise.reject(new MindooDBGuestError("ended", ended));
+    const id = nextId++;
+    return new Promise<T>((resolve, reject) => {
+      pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      port.postMessage({ id, method, params }, transfer);
+    });
+  }
+
+  function subscribe<K extends keyof typeof listeners>(kind: K, listener: (value: never) => void) {
+    listeners[kind].add(listener);
+    return () => listeners[kind].delete(listener);
+  }
+
+  return {
+    initialContext,
+    async context() {
+      context = await call<MindooDBGuestContext>("context");
+      return context;
+    },
+    read: {
+      document: () => call<MindooDBGuestDocument>("read.document"),
+      attachment: async (name: string) => new Uint8Array(await call<ArrayBuffer | Uint8Array>("read.attachment", { name })),
+    },
+    deposit: {
+      async send(input: MindooDBGuestDepositInput) {
+        if (!input || typeof input.type !== "string" || !input.fields || typeof input.fields !== "object") {
+          throw new MindooDBGuestError("invalid", "deposit.send needs a type and fields.");
+        }
+        const attachments = await Promise.all((input.attachments ?? []).map(async (file) => {
+          const bytes = await fileBytes(file.data);
+          // A copy, so the page keeps its own buffer.
+          return { name: file.name, type: file.type || "application/octet-stream", data: bytes.slice().buffer };
+        }));
+        return call<{ id: string }>(
+          "deposit.send",
+          { type: input.type, fields: input.fields, attachments },
+          attachments.map((attachment) => attachment.data),
+        );
+      },
+      quota: () => call<MindooDBGuestQuota>("deposit.quota"),
+    },
+    onThemeChange: (listener) => subscribe("theme", listener as (value: never) => void),
+    onLocaleChange: (listener) => subscribe("locale", listener as (value: never) => void),
+    onEnded: (listener) => subscribe("ended", listener as (value: never) => void),
+    close() {
+      for (const entry of pending.values()) entry.reject(new MindooDBGuestError("ended", "closed"));
+      pending.clear();
+      port.close();
+    },
+  };
+}

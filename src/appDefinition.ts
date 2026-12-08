@@ -266,6 +266,37 @@ export interface MindooDBAppDefinition {
    * it do not take part. See {@link MindooDBAppActivitySpec}.
    */
   activity?: MindooDBAppActivitySpec;
+  /**
+   * Pages for people outside the tenant (a speaker's folder, a client's document
+   * list). A guest link that Haven issues for one of them opens the page inside the
+   * guest host (haven-ext), which keeps keys and the PIN and gives the page only
+   * what the link's tickets allow, through `mindoodb-app-sdk/guest`.
+   * See {@link MindooDBAppGuestSpec}.
+   */
+  guest?: MindooDBAppGuestSpec;
+}
+
+/** `guest` in haven-app.json. */
+export interface MindooDBAppGuestSpec {
+  entries: MindooDBAppGuestEntry[];
+}
+
+/** One guest page of the app. */
+export interface MindooDBAppGuestEntry {
+  /** Lowercase letters, digits, `-` and `_`, at most 48; links name it. */
+  id: string;
+  /**
+   * Path of the page on the app's public origin (`guest/speaker.html`), where its
+   * haven-app.json lives: relative, no `..`, no query or fragment. The guest host
+   * loads it from there, also for `hosting: "hosted"` apps; Haven issues no guest
+   * page link for an app without a public origin.
+   */
+  path: string;
+  title: MindooDBAppLocalizedText;
+  /** What the page may do; the host never gives it more, whatever the link carries. */
+  uses: Array<"read" | "deposit">;
+  /** Logical databases (`databases[].logicalDatabaseId`) whose guest links may open this page. */
+  databases: string[];
 }
 
 /**
@@ -870,6 +901,78 @@ export function validateMindooDBAppAccepts(value: unknown): {
   const errors: string[] = [];
   const accepts = readAccepts(value, errors);
   return { accepts: errors.length ? undefined : accepts, errors };
+}
+
+export const MINDOODB_APP_GUEST_ENTRIES_MAX = 8;
+const GUEST_PATH_PATTERN = /^[A-Za-z0-9._~-][A-Za-z0-9._~/-]{0,299}$/;
+
+function readGuest(
+  value: unknown,
+  databases: MindooDBAppDefinitionDatabase[] | undefined,
+  errors: string[],
+): MindooDBAppGuestSpec | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (!isPlainObject(value) || !Array.isArray(value.entries)) {
+    errors.push("App definition guest must be an object with an entries array.");
+    return undefined;
+  }
+  if (value.entries.length > MINDOODB_APP_GUEST_ENTRIES_MAX) {
+    errors.push(`App definition guest.entries must not have more than ${MINDOODB_APP_GUEST_ENTRIES_MAX} entries.`);
+    return undefined;
+  }
+  const declared = new Set((databases ?? []).map((database) => database.logicalDatabaseId));
+  const ids = new Set<string>();
+  const entries: MindooDBAppGuestEntry[] = [];
+  value.entries.forEach((entry, index) => {
+    const label = `App definition guest.entries[${index}]`;
+    if (!isPlainObject(entry)) {
+      errors.push(`${label} must be an object.`);
+      return;
+    }
+    const id = typeof entry.id === "string" ? entry.id.trim() : "";
+    if (!ACCEPT_ID_PATTERN.test(id)) {
+      errors.push(`${label}.id must be 1-48 lowercase letters, digits, "-" or "_", received ${JSON.stringify(entry.id)}.`);
+      return;
+    }
+    if (ids.has(id)) {
+      errors.push(`${label}.id "${id}" is used twice.`);
+      return;
+    }
+    ids.add(id);
+    const path = typeof entry.path === "string" ? entry.path.trim() : "";
+    if (!GUEST_PATH_PATTERN.test(path) || path.split("/").some((segment) => segment === ".." || segment === ".")) {
+      errors.push(`${label}.path must be a relative path on the app origin without "..", query or fragment, received ${JSON.stringify(entry.path)}.`);
+      return;
+    }
+    const title = readLocalizedText(entry.title, `${label}.title`, 80, errors);
+    if (!title) {
+      errors.push(`${label}.title is required.`);
+      return;
+    }
+    if (!Array.isArray(entry.uses) || !entry.uses.length || entry.uses.some((use) => use !== "read" && use !== "deposit")) {
+      errors.push(`${label}.uses must be a non-empty array of "read" and "deposit".`);
+      return;
+    }
+    if (!Array.isArray(entry.databases) || !entry.databases.length || entry.databases.some((db) => typeof db !== "string")) {
+      errors.push(`${label}.databases must be a non-empty array of logicalDatabaseId values.`);
+      return;
+    }
+    const unknown = (entry.databases as string[]).filter((db) => !declared.has(db));
+    if (unknown.length) {
+      errors.push(`${label}.databases names undeclared databases: ${unknown.join(", ")}.`);
+      return;
+    }
+    entries.push({
+      id,
+      path,
+      title,
+      uses: [...new Set(entry.uses as Array<"read" | "deposit">)],
+      databases: [...new Set(entry.databases as string[])],
+    });
+  });
+  return entries.length ? { entries } : undefined;
 }
 
 export const MINDOODB_APP_ACTIONS_MAX = 12;
@@ -1880,6 +1983,7 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
   const uses = readUses(raw.uses, errors);
   const agent = readAgentProfile(raw.agent, errors);
   const activity = readMindooDBAppActivitySpec(raw.activity, errors);
+  const guest = readGuest(raw.guest, databases, errors);
   const agentToolPrefix = readOptionalString(raw, "agentToolPrefix", errors);
   if (
     agentToolPrefix !== undefined
@@ -1939,6 +2043,7 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
       listing,
       agent,
       ...(activity ? { activity } : {}),
+      ...(guest ? { guest } : {}),
     },
     errors: [],
   };

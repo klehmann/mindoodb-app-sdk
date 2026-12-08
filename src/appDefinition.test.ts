@@ -537,3 +537,45 @@ describe("localized database labels", () => {
     expect(bad.errors.join(" ")).toMatch(/must include an "en" entry/);
   });
 });
+
+describe("app definition guest pages", () => {
+  const databases = [{ logicalDatabaseId: "speakers", databaseId: "gfolders_events" }];
+  const entry = {
+    id: "speaker",
+    path: "guest/speaker.html",
+    title: { en: "Speaker folder", de: "Dozentenmappe" },
+    uses: ["read", "deposit", "read"],
+    databases: ["speakers"],
+  };
+
+  it("keeps a valid entry, also for hosted apps", () => {
+    const { definition, errors } = validateMindooDBAppDefinition(
+      baseDefinition({ hosting: "hosted", databases, guest: { entries: [entry] } }),
+    );
+    expect(errors).toEqual([]);
+    expect(definition?.guest).toEqual({ entries: [{ ...entry, uses: ["read", "deposit"] }] });
+  });
+
+  it("rejects paths off the app origin, unknown uses and undeclared databases", () => {
+    for (const [patch, message] of [
+      [{ path: "/guest.html" }, /path/],
+      [{ path: "../x.html" }, /path/],
+      [{ path: "guest/./x.html" }, /path/],
+      [{ path: "https://evil.example.com/x.html" }, /path/],
+      [{ path: "x.html?a=1" }, /path/],
+      [{ uses: ["read", "live"] }, /uses/],
+      [{ uses: [] }, /uses/],
+      [{ databases: ["other"] }, /undeclared/],
+      [{ id: "Speaker" }, /id/],
+      [{ title: undefined }, /title/],
+    ] as const) {
+      const { definition, errors } = validateMindooDBAppDefinition(
+        baseDefinition({ databases, guest: { entries: [{ ...entry, ...patch }] } }),
+      );
+      expect(definition).toBeNull();
+      expect(errors.join(" ")).toMatch(message);
+    }
+    expect(validateMindooDBAppDefinition(baseDefinition({ databases, guest: { entries: [entry, entry] } })).errors.join(" ")).toMatch(/twice/);
+    expect(validateMindooDBAppDefinition(baseDefinition({ guest: [] })).errors.join(" ")).toMatch(/entries array/);
+  });
+});
