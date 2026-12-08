@@ -1379,6 +1379,45 @@ await db.guestFolders.revoke(speakerId);
 - Hand-ins are sealed to the team's deposit key: the guest cannot read them back, the gateway or server never sees them in clear.
 - The mock session keeps folders in memory.
 
+### Guest pages (your own page for outside people)
+
+A guest folder link opens a generic folder page by default. An app can show its own page instead (a speaker's sessions with slide slots, a client's list of receipts): declare it in haven-app.json and name it when issuing the link.
+
+```json
+"guest": {
+  "entries": [{
+    "id": "speaker",
+    "path": "guest/speaker.html",
+    "title": { "en": "Speaker folder", "de": "Dozentenmappe" },
+    "uses": ["read", "deposit"],
+    "databases": ["speakers"]
+  }]
+}
+```
+
+```ts
+await db.guestFolders.create({ ...folder, guestEntry: "speaker" });
+```
+
+The guest host (haven-ext) asks for the secret, signs in with the link's tickets and shows `path` from the app's public origin in a frame under its own header (who invites, which server). The page talks to the host through `mindoodb-app-sdk/guest`:
+
+```ts
+import { connectGuest } from "mindoodb-app-sdk/guest";
+
+const guest = await connectGuest();          // rejects with code "no-host" outside a guest host
+guest.initialContext;                          // { appId, entry, displayName, server, uses, locale, theme, expiresAt }
+const folder = await guest.read.document();    // { data, attachments: [{ name, type, size }] }
+const pdf = await guest.read.attachment("contract.pdf");
+await guest.deposit.send({ type: "speaker.slides", fields: { session: "s1" }, attachments: [file] });
+await guest.deposit.quota();                   // { docs, bytes } handed in from this browser (+ limits when known)
+guest.onThemeChange(applyTheme); guest.onLocaleChange(setLocale); guest.onEnded(showEnded);
+```
+
+- The page never sees keys, the secret or tokens; it reads the one document the link opens and hands in new documents (sealed for the team, `type` and fields of your choice). Members read hand-ins with the normal document API under `folder.uploadPrefix`; `delivery.by` is `"guest-ticket"`.
+- `uses` caps what the page gets, whatever the link carries. `databases` lists the logical databases whose links may open the page.
+- The page trusts haven-ext.mindoodb.com (and loopback hosts while it runs on loopback). Pass `connectGuest({ hostOrigins })` for a self-hosted guest host.
+- Treat hand-ins as input from outside: check fields before showing or using them.
+
 ### Sealed channels
 
 Some services join the user's tenant as a member of their own and then talk to your app over HTTP — the MindooMail bridge is the first. A sealed channel is how you reach one without your app ever touching key material.
