@@ -5656,8 +5656,12 @@ export interface MindooDBAppGuestFolderApi {
   list(): Promise<MindooDBAppGuestFolder[]>;
   /** Withdraw the link: the guest can no longer open the folder or hand anything in. */
   revoke(folderId: string): Promise<void>;
-  /** A new secret, e.g. after the link was locked; answers the new secret. */
-  setSecret(folderId: string, secret: MindooDBAppSecureLinkSecret): Promise<{ secret: string }>;
+  /**
+   * A new secret, e.g. after the link was locked; answers the new secret. A password
+   * link carries the folder key wrapped with the password, so it then answers a new
+   * `url` too: pass that one on, the old link no longer opens the folder.
+   */
+  setSecret(folderId: string, secret: MindooDBAppSecureLinkSecret): Promise<{ secret: string; url?: string }>;
   /**
    * Who opens the hand-ins: the team's members (user names). Haven keeps the
    * team group and its deposit key; the current user always belongs to it.
