@@ -212,7 +212,12 @@ function reportHeight(win: Window, port: MessagePort, connection: MindooDBGuestC
   let frame = 0;
   const send = () => {
     frame = 0;
-    const height = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0));
+    // The body's content, not the root's scrollHeight: that is never less than the frame
+    // itself, so a frame could grow but never shrink again.
+    const body = doc.body;
+    const style = body && win.getComputedStyle ? win.getComputedStyle(body) : null;
+    const margins = style ? (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0) : 0;
+    const height = Math.ceil(body ? Math.max(body.scrollHeight, body.getBoundingClientRect?.().height ?? 0) + margins : doc.documentElement.scrollHeight);
     if (height > 0 && Math.abs(height - last) > 1) {
       last = height;
       port.postMessage({ notify: "resize", data: { height } });

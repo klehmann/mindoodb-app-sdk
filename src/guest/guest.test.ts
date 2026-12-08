@@ -129,7 +129,8 @@ describe("connectGuest", () => {
     let height = 800;
     const observers: Array<() => void> = [];
     Object.assign(win, {
-      document: { documentElement: { get scrollHeight() { return height; } }, body: { get scrollHeight() { return height; } } },
+      // The root is never shorter than the frame (900); the body's content decides.
+      document: { documentElement: { get scrollHeight() { return Math.max(height, 900); } }, body: { get scrollHeight() { return height; } } },
       ResizeObserver: class {
         constructor(private callback: () => void) { observers.push(() => this.callback()); }
         observe() {}
