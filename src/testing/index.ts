@@ -150,6 +150,8 @@ import type {
   MindooDBAppExpression,
   MindooDBAppQueryInclude,
   MindooDBAppQueryIncludeSlots,
+  MindooDBAppQueryRelated,
+  MindooDBAppQueryRelatedFigures,
   MindooDBAppQueryResult,
   MindooDBAppQueryRow,
   MindooDBAppQuerySortKey,
@@ -1883,6 +1885,134 @@ function runMockAggregate(
   };
 }
 
+const MOCK_MAX_RELATED_ENTRIES = 4;
+const MOCK_RELATED_KEYS = new Set(["databaseId", "localKey", "filter", "totals", "require", "having"]);
+
+/**
+ * The `related` entries of a query, resolved like the host does: one pass
+ * over each entry's related documents, then a lookup per row by join value.
+ */
+function prepareMockRelated(
+  related: Record<string, MindooDBAppQueryRelated>,
+  sortBy: MindooDBAppQuerySortKey[],
+  databaseId: string,
+  storedDocuments: Map<string, MockStoredDocument>,
+  resolveDatabase?: MockIncludeDatabaseResolver,
+): { figuresFor(docId: string, data: Record<string, unknown>): Record<string, MindooDBAppQueryRelatedFigures> | null } {
+  const entries = Object.entries(related);
+  if (entries.length > MOCK_MAX_RELATED_ENTRIES) {
+    throw new Error(`A query can have at most ${MOCK_MAX_RELATED_ENTRIES} related entries (got ${entries.length}).`);
+  }
+  type Acc = { sum: number; min: number | null; max: number | null; n: number };
+  const lookups = entries.map(([name, entry]) => {
+    const subject = `Related "${name}"`;
+    for (const key of Object.keys(entry)) {
+      if (!MOCK_RELATED_KEYS.has(key)) throw new Error(`${subject} has an unknown property "${key}".`);
+    }
+    if (entry.require !== undefined && entry.require !== "some" && entry.require !== "none") {
+      throw new Error(`${subject} has an invalid require (${JSON.stringify(entry.require)}): use "some" or "none".`);
+    }
+    if (entry.localKey === undefined && entry.filter === undefined) {
+      throw new Error(`${subject} needs a localKey or a filter to relate documents to the parent row.`);
+    }
+    const totals = Object.entries(entry.totals ?? {});
+    for (const [total] of totals) {
+      if (total === "count") throw new Error(`${subject} names a total "count", which is reserved for the document count.`);
+    }
+    const filter = typeof entry.filter === "string" ? parseMindooDBFormulaBooleanExpression(entry.filter) : entry.filter;
+    const having = typeof entry.having === "string" ? parseMindooDBFormulaBooleanExpression(entry.having) : entry.having;
+    const plan = planMockInclude(name, { cardinality: "many", localKey: entry.localKey }, filter);
+    let documents = storedDocuments;
+    if (entry.databaseId !== undefined) {
+      const resolved = resolveDatabase?.(entry.databaseId);
+      if (!resolved) throw new Error(`${subject} refers to the database "${entry.databaseId}", which this app is not mapped to.`);
+      documents = resolved;
+    }
+    // Inputs per related document, keyed by every join value it offers.
+    const byKey = new Map<unknown, Array<{ id: string; inputs: Array<number | null> }>>();
+    for (const document of documents.values()) {
+      if (document.isDeleted || document.inaccessible) continue;
+      const context = { doc: document.data, values: {}, origin: entry.databaseId ?? databaseId, docId: document.id, variables: {} };
+      if (plan.residualFilter && !mockExpressionToBoolean(evaluateExpression(plan.residualFilter, context))) continue;
+      const inputs = totals.map(([, t]) => {
+        const value = getFieldValue(document.data, t.field);
+        if (t.op === "count") return value === undefined || value === null || value === "" ? null : 1;
+        return typeof value === "number" && Number.isFinite(value) ? value : null;
+      });
+      const joinValue = plan.child.kind === "docId" ? document.id : getFieldValue(document.data, plan.child.path);
+      for (const key of new Set(mockJoinValues(joinValue))) {
+        const bucket = byKey.get(key);
+        if (bucket) bucket.push({ id: document.id, inputs });
+        else byKey.set(key, [{ id: document.id, inputs }]);
+      }
+    }
+    return { name, subject, entry, plan, totals, having, byKey };
+  });
+  for (const key of sortBy) {
+    if (key.related === undefined) continue;
+    const lookup = lookups.find((candidate) => candidate.name === key.related);
+    if (!lookup) throw new Error(`sortBy refers to related entry "${key.related}", which the query does not define.`);
+    if (key.total !== undefined && !lookup.totals.some(([total]) => total === key.total)) {
+      throw new Error(`sortBy refers to total "${key.total}" of related entry "${key.related}", which it does not define.`);
+    }
+  }
+
+  return {
+    figuresFor(docId, data) {
+      const out: Record<string, MindooDBAppQueryRelatedFigures> = {};
+      for (const lookup of lookups) {
+        const value = lookup.plan.parent.kind === "docId" ? docId : getFieldValue(data, lookup.plan.parent.path);
+        if (Array.isArray(value) && lookup.plan.child.kind !== "docId") {
+          throw new Error(
+            `${lookup.subject}: field "${lookup.plan.parent.kind === "field" ? lookup.plan.parent.path : "docId"}" of document "${docId}" ` +
+              "holds a list, which can only join related documents by their id (v.docId() or localKey).",
+          );
+        }
+        const seen = new Set<string>();
+        const accs: Acc[] = lookup.totals.map(() => ({ sum: 0, min: null, max: null, n: 0 }));
+        for (const key of mockJoinValues(value)) {
+          for (const related of lookup.byKey.get(key) ?? []) {
+            if (seen.has(related.id)) continue;
+            seen.add(related.id);
+            related.inputs.forEach((number, i) => {
+              if (number === null) return;
+              const acc = accs[i];
+              acc.sum += number;
+              acc.n += 1;
+              acc.min = acc.min === null ? number : Math.min(acc.min, number);
+              acc.max = acc.max === null ? number : Math.max(acc.max, number);
+            });
+          }
+        }
+        const figures: MindooDBAppQueryRelatedFigures = {
+          count: seen.size,
+          totals: Object.fromEntries(
+            lookup.totals.map(([name, t], i) => {
+              const acc = accs[i];
+              const total =
+                t.op === "count" ? acc.n
+                : t.op === "sum" ? (acc.n > 0 ? acc.sum : null)
+                : t.op === "avg" ? (acc.n > 0 ? acc.sum / acc.n : null)
+                : t.op === "min" ? acc.min
+                : acc.max;
+              return [name, total];
+            }),
+          ),
+        };
+        if (lookup.entry.require === "some" && figures.count === 0) return null;
+        if (lookup.entry.require === "none" && figures.count > 0) return null;
+        if (lookup.having) {
+          const doc = { count: figures.count, ...figures.totals };
+          const context = { doc, values: {}, origin: databaseId, docId, variables: {} };
+          if (!mockExpressionToBoolean(evaluateExpression(lookup.having, context))) return null;
+        }
+        out[lookup.name] = figures;
+      }
+      return out;
+    },
+  };
+}
+
 function compareMockQueryValues(left: unknown, right: unknown) {
   const leftNumber = typeof left === "number" ? left : Number(left);
   const rightNumber = typeof right === "number" ? right : Number(right);
@@ -1999,10 +2129,16 @@ function runMockDocumentQuery(
         ? [{ special: "textScore", direction: "descending" }]
         : [];
 
+  // Figures about related documents, before rows are filtered and paged (host parity).
+  const related = query?.related
+    ? prepareMockRelated(query.related, query.sortBy ?? [], databaseId, storedDocuments, resolveDatabase)
+    : null;
+
   const matches: Array<{
     document: MockStoredDocument;
     sortValues: unknown[];
     textScore?: number;
+    related?: Record<string, MindooDBAppQueryRelatedFigures>;
   }> = [];
   for (const document of storedDocuments.values()) {
     if (document.isDeleted || document.inaccessible) {
@@ -2028,7 +2164,18 @@ function runMockDocumentQuery(
     if (filter && !mockExpressionToBoolean(evaluateExpression(filter, context))) {
       continue;
     }
+    const figures = related ? related.figuresFor(document.id, document.data) : undefined;
+    if (figures === null) {
+      continue;
+    }
     const sortValues = sortBy.map((key) => {
+      if (key.related !== undefined) {
+        const entry = figures?.[key.related];
+        const value = !entry ? null : key.total === undefined ? entry.count : entry.totals[key.total] ?? null;
+        // Rows without a total come last in either direction (host parity).
+        if (value === null) return key.direction === "descending" ? -Number.MAX_VALUE : Number.MAX_VALUE;
+        return value;
+      }
       if (key.special === "textScore") {
         return textScore ?? 0;
       }
@@ -2036,7 +2183,7 @@ function runMockDocumentQuery(
         ? evaluateExpression(key.expression, context)
         : getFieldValue(document.data, key.field ?? "");
     });
-    matches.push({ document, sortValues, textScore });
+    matches.push({ document, sortValues, textScore, ...(figures ? { related: figures } : {}) });
   }
 
   const compareMatches = (
@@ -2076,7 +2223,7 @@ function runMockDocumentQuery(
   if (sortValuesOut) {
     for (const match of page) sortValuesOut.set(match.document.id, match.sortValues);
   }
-  const rows: MindooDBAppQueryRow[] = page.map(({ document, textScore }) => ({
+  const rows: MindooDBAppQueryRow[] = page.map(({ document, textScore, related: figures }) => ({
     docId: document.id,
     fields: projectMockFields(
       mockSummaryDocument(document.data, summarySetup),
@@ -2084,6 +2231,7 @@ function runMockDocumentQuery(
     ),
     lastModified: mockLastModified(document),
     ...(textScore === undefined ? {} : { textScore }),
+    ...(figures === undefined ? {} : { related: figures }),
   }));
 
   if (query?.include) {
@@ -5144,6 +5292,9 @@ function createMockSessionState(
       // Every source queried unpaged, merged by sort values, document id and origin, then paged (host parity).
       if (sources.length === 0) {
         throw new Error("A query across databases needs at least one source database.");
+      }
+      if ((query as MindooDBAppDocumentQuery | undefined)?.related) {
+        throw new Error("Queries across databases do not support related entries: query a source with documents.query() for those.");
       }
       const sortBy: MindooDBAppQuerySortKey[] =
         query?.sortBy && query.sortBy.length > 0

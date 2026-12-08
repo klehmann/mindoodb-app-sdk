@@ -119,6 +119,7 @@ import type {
   MindooDBAppQueryAcrossSource,
   MindooDBAppDocumentQuery,
   MindooDBAppQueryInclude,
+  MindooDBAppQueryRelated,
   MindooDBAppQueryIncludeSlots,
   MindooDBAppIdentityApi,
   MindooDBAppTimestampApi,
@@ -291,12 +292,29 @@ function normalizeDocumentQuery(
   if (!query) {
     return {};
   }
-  const { filter, include, ...rest } = query;
+  const { filter, include, related, ...rest } = query;
   return {
     ...rest,
     ...(filter !== undefined ? { filter: normalizeQueryFilter(filter) } : {}),
     ...(include !== undefined ? { include: normalizeQueryIncludes(include) } : {}),
+    ...(related !== undefined ? { related: normalizeQueryRelated(related) } : {}),
   };
+}
+
+/** Parses the formula-string filter and having of every related entry. */
+function normalizeQueryRelated(
+  related: Record<string, MindooDBAppQueryRelated>,
+): Record<string, unknown> {
+  const normalized: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(related)) {
+    const { filter, having, ...rest } = entry;
+    normalized[name] = {
+      ...rest,
+      ...(filter !== undefined ? { filter: normalizeQueryFilter(filter) } : {}),
+      ...(having !== undefined ? { having: normalizeQueryFilter(having) } : {}),
+    };
+  }
+  return normalized;
 }
 
 function normalizeQueryFilter(

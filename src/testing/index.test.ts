@@ -1199,6 +1199,78 @@ describe("mindoodb-app-sdk/testing", () => {
     expect(second.includes?.lines.map((line) => line.docId)).toEqual(["line_3"]);
   });
 
+  it("counts, totals, filters and orders by related documents in the mock bridge", async () => {
+    const mock = createMockMindooDBAppBridge({
+      databases: [
+        {
+          info: { id: "customers", title: "Customers", capabilities: ["read"] },
+          documents: [
+            { id: "c_1", data: { type: "customer", name: "Acme" } },
+            { id: "c_2", data: { type: "customer", name: "Globex" } },
+            { id: "c_3", data: { type: "customer", name: "Initech" } },
+            { id: "m_1", data: { type: "meeting", participantIds: ["c_1", "c_3", "c_1"] } },
+          ],
+        },
+        {
+          info: { id: "invoices", title: "Invoices", capabilities: ["read"] },
+          documents: [
+            { id: "i_1", data: { customerId: "c_1", status: "open", amount: 100 } },
+            { id: "i_2", data: { customerId: "c_1", status: "open", amount: 50 } },
+            { id: "i_3", data: { customerId: "c_2", status: "open", amount: 400 } },
+            { id: "i_4", data: { customerId: "c_3", status: "paid", amount: 70 } },
+            { id: "i_5", data: { customerId: "c_3", status: "open" } },
+          ],
+        },
+      ],
+    });
+    const session = await mock.bridge.connect();
+    const customers = await session.openDatabase("customers");
+    const openInvoices = {
+      databaseId: "invoices",
+      filter: 'v.and(v.eq(v.field("customerId"), v.parentDocId()), v.eq(v.field("status"), "open"))',
+      totals: { open: { op: "sum" as const, field: "amount" } },
+    };
+    const customerFilter = 'v.eq(v.field("type"), "customer")';
+
+    const all = await customers.documents.query({
+      filter: customerFilter,
+      related: { invoices: openInvoices },
+      sortBy: [{ related: "invoices", total: "open", direction: "descending" }],
+    });
+    expect(all.rows.map((row) => [row.docId, row.related?.invoices])).toEqual([
+      ["c_2", { count: 1, totals: { open: 400 } }],
+      ["c_1", { count: 2, totals: { open: 150 } }],
+      // An open invoice without an amount: counted, no total, last.
+      ["c_3", { count: 1, totals: { open: null } }],
+    ]);
+
+    const big = await customers.documents.query({
+      filter: customerFilter,
+      related: { invoices: { ...openInvoices, having: 'v.gte(v.field("open"), 200)' } },
+    });
+    expect(big.rows.map((row) => row.docId)).toEqual(["c_2"]);
+
+    const paid = await customers.documents.query({
+      filter: customerFilter,
+      related: { paid: { databaseId: "invoices", filter: 'v.and(v.eq(v.field("customerId"), v.parentDocId()), v.eq(v.field("status"), "paid"))', require: "none" } },
+    });
+    expect(paid.rows.map((row) => row.docId)).toEqual(["c_1", "c_2"]);
+
+    // By id over a list: each related document once.
+    const meeting = await customers.documents.query({
+      filter: 'v.eq(v.field("type"), "meeting")',
+      related: { people: { localKey: "participantIds" } },
+    });
+    expect(meeting.rows[0].related).toEqual({ people: { count: 2, totals: {} } });
+
+    await expect(
+      customers.documents.query({ filter: customerFilter, related: { invoices: openInvoices }, sortBy: [{ related: "nope" }] }),
+    ).rejects.toThrow(/does not define/);
+    await expect(
+      customers.documents.query({ filter: customerFilter, related: { invoices: { ...openInvoices, databaseId: "unknown" } } }),
+    ).rejects.toThrow(/not mapped/);
+  });
+
   it("mirrors the host's include errors in the mock bridge", async () => {
     const mock = createMockMindooDBAppBridge({
       databases: [
