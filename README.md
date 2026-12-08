@@ -2697,6 +2697,32 @@ const { groups, total } = await db.documents.aggregate({
 - Groups are ordered by key (default) or by `count`; `limit` keeps the first groups after ordering.
 - On hosts that keep the summary in SQLite (Haven desktop and mobile) one `GROUP BY` query answers it; elsewhere the host groups the matching summary entries. Hosts without `db.aggregate()` support reject the call with `unsupported`.
 
+**Questions about relations** — `include` loads related rows onto a page; `related` asks *about* them. Per candidate row it counts the related documents and totals their fields **before** the rows are filtered, sorted and paged, so "customers with an open invoice", "contacts without an appointment" or "customers by open amount" are one query:
+
+```ts
+const page = await customers.documents.query({
+  filter: 'v.eq(v.field("type"), "customer")',
+  related: {
+    invoices: {
+      databaseId: "invoices",       // another mapped database; omit for this one
+      filter: 'v.and(v.eq(v.field("customerId"), v.parentDocId()), v.eq(v.field("status"), "open"))',
+      totals: { open: { op: "sum", field: "amount" } },
+      require: "some",              // or "none"; omit to keep every row
+      having: 'v.gte(v.field("open"), 1000)',
+    },
+  },
+  sortBy: [{ related: "invoices", total: "open", direction: "descending" }],
+  limit: 20,
+});
+
+page.rows[0].related?.invoices; // { count: 3, totals: { open: 12840.5 } }
+```
+
+- The join works like an include filter (one equality between the related document and `v.parentDocId()` / `v.parent(path)`); `localKey` joins by the related document's id, also over a list (each related document counts once). Joined on a field, a list on the row is rejected because a related document could be counted twice.
+- `totals` follow `documents.aggregate()`; `having` reads `count` and the totals' names. Sort with `{ related, total }` or `{ related }` for the count; rows without a total come last in either direction. `total` and `nextCursor` include the effect of `require` and `having`.
+- At most 4 entries per query, not in `queryAcross()`. `databaseId` is checked like for includes. Only documents the host has locally and can decrypt count: with partial sync `"none"` means "none visible".
+- Hosts without support ignore `related` (rows carry no `related` key).
+
 **Several databases in one result** — `session.queryAcross()` runs one query over several mapped databases and returns their rows in one order, counted and paged together. Each row carries the `origin` of its source (default: the database id):
 
 ```ts

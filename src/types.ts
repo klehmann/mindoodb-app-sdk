@@ -4448,6 +4448,16 @@ export interface MindooDBAppQuerySortKey {
    * ordering when a `text` clause is present and no `sortBy` was given.
    */
   special?: "textScore";
+  /**
+   * Sort by a figure of a {@link MindooDBAppDocumentQuery.related} entry
+   * (named here): its {@link total} or, without one, its document count.
+   */
+  related?: string;
+  /**
+   * With {@link related}: the name of the total to sort by; omit for the
+   * count. Rows whose total is `null` come last in either direction.
+   */
+  total?: string;
   direction?: "ascending" | "descending";
 }
 
@@ -4665,8 +4675,88 @@ export type MindooDBAppQueryIncludeSlots = Record<
   MindooDBAppQueryRow | MindooDBAppQueryRow[] | null
 >;
 
+/**
+ * One entry of {@link MindooDBAppDocumentQuery.related}: the documents
+ * related to each candidate row, counted and totalled BEFORE paging, so the
+ * figures can filter (`require`, `having`) and order
+ * (`sortBy: [{ related }]`) the rows.
+ *
+ * Use it for questions about relations ("customers with an open invoice",
+ * "contacts without an appointment", "projects by booked hours"); use
+ * `include` to load the related rows themselves.
+ *
+ * ```typescript
+ * await customers.documents.query({
+ *   filter: 'v.eq(v.field("type"), "customer")',
+ *   related: {
+ *     invoices: {
+ *       databaseId: "invoices",
+ *       filter: 'v.and(v.eq(v.field("customerId"), v.parentDocId()), v.eq(v.field("status"), "open"))',
+ *       totals: { open: { op: "sum", field: "amount" } },
+ *       require: "some",
+ *     },
+ *   },
+ *   sortBy: [{ related: "invoices", total: "open", direction: "descending" }],
+ * });
+ * ```
+ *
+ * Requires a host whose MindooDB supports `related`; older hosts
+ * ignore `related`, so check that rows carry `related` before relying on it.
+ */
+export interface MindooDBAppQueryRelated {
+  /**
+   * The database of the related documents, by the logical id
+   * `openDatabase()` takes. Omit for the query's own database. The app
+   * must be mapped to it with read access.
+   */
+  databaseId?: string;
+  /**
+   * Shorthand join: the related document's id is the value of this field
+   * of the row (or one of its elements when it is a list). Sugar for
+   * `v.eq(v.docId(), v.parent("<localKey>"))`, ANDed with {@link filter}.
+   */
+  localKey?: string;
+  /**
+   * Join condition and conditions on the related documents, as an
+   * expression or formula source. Exactly one equality relates a related
+   * document to the row, as in an include filter (`v.parentDocId()` for
+   * the row's id, `v.parent(path)` for one of its fields).
+   */
+  filter?: MindooDBAppBooleanExpression | string;
+  /** Named totals over the related documents, as in `documents.aggregate()`. A total must not be named `count`. */
+  totals?: Record<string, MindooDBAppAggregateTotal>;
+  /**
+   * `"some"`: keep only rows with at least one related document;
+   * `"none"`: only rows without one. Omit to keep every row.
+   */
+  require?: "some" | "none";
+  /**
+   * Condition on the figures, as an expression or formula source over the
+   * fields `count` and the names of {@link totals}, e.g.
+   * `'v.gt(v.field("open"), 1000)'`.
+   */
+  having?: MindooDBAppBooleanExpression | string;
+}
+
+/** The figures of one {@link MindooDBAppDocumentQuery.related} entry for one row. */
+export interface MindooDBAppQueryRelatedFigures {
+  /** Related documents. */
+  count: number;
+  /** The requested totals; `null` when no related document had a number (`count` totals: `0`). */
+  totals: Record<string, number | null>;
+}
+
 export interface MindooDBAppDocumentQuery {
   filter?: MindooDBAppBooleanExpression | string;
+  /**
+   * Figures about related documents per row (count and totals), computed
+   * before paging so they can filter and order the rows; reported under
+   * {@link MindooDBAppQueryRow.related}. At most 4 entries.
+   *
+   * Only documents the host has locally and can decrypt count: with
+   * partial sync, `"none"` means "none visible".
+   */
+  related?: Record<string, MindooDBAppQueryRelated>;
   /**
    * Nested lookups, keyed by the slot name the related documents appear
    * under in {@link MindooDBAppQueryRow.includes}. Resolved for the
@@ -4829,6 +4919,11 @@ export interface MindooDBAppQueryRow<
    * `row.includes.customer.includes.address`.
    */
   includes?: TIncludes;
+  /**
+   * Figures of the query's `related` entries, keyed by entry name. Absent
+   * when the query had no `related`.
+   */
+  related?: Record<string, MindooDBAppQueryRelatedFigures>;
 }
 
 /**
@@ -7069,7 +7164,7 @@ export interface MindooDBAppSession {
    */
   queryAcross(
     sources: MindooDBAppQueryAcrossSource[],
-    query?: Omit<MindooDBAppDocumentQuery, "include">,
+    query?: Omit<MindooDBAppDocumentQuery, "include" | "related">,
   ): Promise<MindooDBAppQueryResult>;
   /**
    * Legacy polling/delta-sync path: list documents that changed across all
