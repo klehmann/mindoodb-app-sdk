@@ -1416,6 +1416,7 @@ guest.onThemeChange(applyTheme); guest.onLocaleChange(setLocale); guest.onEnded(
 - The page never sees keys, the secret or tokens; it reads the one document the link opens and hands in new documents (sealed for the team, `type` and fields of your choice). Members read hand-ins with the normal document API under `folder.uploadPrefix`; `delivery.by` is `"guest-ticket"`.
 - `uses` caps what the page gets, whatever the link carries. `databases` lists the logical databases whose links may open the page.
 - The page trusts haven-ext.mindoodb.com (and loopback hosts while it runs on loopback). Pass `connectGuest({ hostOrigins })` for a self-hosted guest host.
+- The frame grows with the page: `connectGuest` reports the document height to the host (`autoResize: false` for a page that fills the frame with its own scrolling panes).
 - Treat hand-ins as input from outside: check fields before showing or using them.
 
 ### Sealed channels
