@@ -293,8 +293,11 @@ export interface MindooDBAppGuestEntry {
    */
   path: string;
   title: MindooDBAppLocalizedText;
-  /** What the page may do; the host never gives it more, whatever the link carries. */
-  uses: Array<"read" | "deposit">;
+  /**
+   * What the page may do; the host never gives it more, whatever the link carries.
+   * `read`/`deposit`: folder links; `live`: call and chat links (knock, chat, call).
+   */
+  uses: Array<"read" | "deposit" | "live">;
   /** Logical databases (`databases[].logicalDatabaseId`) whose guest links may open this page. */
   databases: string[];
 }
@@ -951,8 +954,8 @@ function readGuest(
       errors.push(`${label}.title is required.`);
       return;
     }
-    if (!Array.isArray(entry.uses) || !entry.uses.length || entry.uses.some((use) => use !== "read" && use !== "deposit")) {
-      errors.push(`${label}.uses must be a non-empty array of "read" and "deposit".`);
+    if (!Array.isArray(entry.uses) || !entry.uses.length || entry.uses.some((use) => use !== "read" && use !== "deposit" && use !== "live")) {
+      errors.push(`${label}.uses must be a non-empty array of "read", "deposit" and "live".`);
       return;
     }
     if (!Array.isArray(entry.databases) || !entry.databases.length || entry.databases.some((db) => typeof db !== "string")) {
@@ -968,7 +971,7 @@ function readGuest(
       id,
       path,
       title,
-      uses: [...new Set(entry.uses as Array<"read" | "deposit">)],
+      uses: [...new Set(entry.uses as Array<"read" | "deposit" | "live">)],
       databases: [...new Set(entry.databases as string[])],
     });
   });

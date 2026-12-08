@@ -16,6 +16,11 @@ import {
   MINDOODB_GUEST_PROTOCOL,
   isLoopbackOrigin,
   isMindooDBGuestMessage,
+  type MindooDBGuestAdmission,
+  type MindooDBGuestCallChatLine,
+  type MindooDBGuestCallMedia,
+  type MindooDBGuestCallPerson,
+  type MindooDBGuestChatMessage,
   type MindooDBGuestContext,
   type MindooDBGuestErrorCode,
   type MindooDBGuestEvent,
@@ -89,11 +94,54 @@ export interface MindooDBGuestConnection {
     /** What this browser handed in so far, and the link's limits when known. */
     quota(): Promise<MindooDBGuestQuota>;
   };
+  /**
+   * Call and chat links (`live`): knock, then the chat and the call the guest was let
+   * into. The host keeps the ticket, the guest's own keys and the encrypted channels;
+   * for the call the page gets the media key, since it plays the media itself.
+   */
+  live: MindooDBGuestLive;
   onThemeChange(listener: (theme: MindooDBGuestContext["theme"]) => void): () => void;
   onLocaleChange(listener: (locale: string) => void): () => void;
   /** The host ended the session (signed out, link expired or revoked). */
   onEnded(listener: (reason: string) => void): () => void;
   close(): void;
+}
+
+export interface MindooDBGuestLive {
+  /**
+   * Knock with this name and wait until a member answers (may take minutes).
+   * `cancelKnock()` stops waiting; the call then rejects with code `ended`.
+   * `for`: what to knock for; by default what the link invites to. A guest of a
+   * chat invitation knocks with `for: "call"` to join a call running in that chat.
+   */
+  knock(input: { name: string; for?: "call" | "chat" }): Promise<MindooDBGuestAdmission>;
+  cancelKnock(): Promise<void>;
+  chat: {
+    /** Opens the chat the guest was let into; then `onMessages` follows every change. */
+    open(): Promise<{ messages: MindooDBGuestChatMessage[]; until?: number }>;
+    send(input: { text: string; files?: MindooDBGuestFile[] }): Promise<void>;
+    /** One file of a message. */
+    file(messageId: string, fileId: string): Promise<Uint8Array>;
+    close(): Promise<void>;
+    onMessages(listener: (messages: MindooDBGuestChatMessage[]) => void): () => void;
+    /** A moderator extended (or shortened) the guest's access. */
+    onUntil(listener: (until: number) => void): () => void;
+  };
+  call: {
+    /** The media server, token and media key, for the page to join the call itself. */
+    join(): Promise<MindooDBGuestCallMedia>;
+    /** After joining the media: the page's media identity, so the host can say on the call channel who it is. */
+    here(identity: string): Promise<void>;
+    /** A line in the call's short chat (not stored). */
+    chat(text: string): Promise<void>;
+    leave(): Promise<void>;
+    onPeople(listener: (people: MindooDBGuestCallPerson[]) => void): () => void;
+    onChat(listener: (line: MindooDBGuestCallChatLine) => void): () => void;
+    /** Someone was put out: the call's new media key (set it on the media connection). */
+    onRekey(listener: (mediaKey: string) => void): () => void;
+    /** `removed`: a member put the guest out; `ended`: the call ended or the connection is gone. */
+    onEnded(listener: (reason: "removed" | "ended") => void): () => void;
+  };
 }
 
 export interface ConnectGuestOptions {
@@ -166,7 +214,12 @@ function reportHeight(win: Window, port: MessagePort, connection: MindooDBGuestC
   let frame = 0;
   const send = () => {
     frame = 0;
-    const height = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0));
+    // The body's content, not the root's scrollHeight: that is never less than the frame
+    // itself, so a frame could grow but never shrink again.
+    const body = doc.body;
+    const style = body && win.getComputedStyle ? win.getComputedStyle(body) : null;
+    const margins = style ? (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0) : 0;
+    const height = Math.ceil(body ? Math.max(body.scrollHeight, body.getBoundingClientRect?.().height ?? 0) + margins : doc.documentElement.scrollHeight);
     if (height > 0 && Math.abs(height - last) > 1) {
       last = height;
       port.postMessage({ notify: "resize", data: { height } });
@@ -196,7 +249,7 @@ function createConnection(port: MessagePort, initialContext: MindooDBGuestContex
   let nextId = 1;
   let ended: string | null = null;
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
-  const listeners = { theme: new Set<(v: never) => void>(), locale: new Set<(v: never) => void>(), ended: new Set<(v: never) => void>() };
+  const listeners = new Map<string, Set<(value: never) => void>>();
   let context = initialContext;
 
   port.onmessage = (event: MessageEvent) => {
@@ -211,7 +264,7 @@ function createConnection(port: MessagePort, initialContext: MindooDBGuestContex
         for (const entry of pending.values()) entry.reject(new MindooDBGuestError("ended", ended));
         pending.clear();
       }
-      for (const listener of listeners[message.event as keyof typeof listeners] ?? []) {
+      for (const listener of listeners.get(message.event) ?? []) {
         (listener as (value: unknown) => void)(message.data);
       }
       return;
@@ -233,9 +286,11 @@ function createConnection(port: MessagePort, initialContext: MindooDBGuestContex
     });
   }
 
-  function subscribe<K extends keyof typeof listeners>(kind: K, listener: (value: never) => void) {
-    listeners[kind].add(listener);
-    return () => listeners[kind].delete(listener);
+  function subscribe(kind: MindooDBGuestEvent["event"], listener: (value: never) => void) {
+    let set = listeners.get(kind);
+    if (!set) listeners.set(kind, (set = new Set()));
+    set.add(listener);
+    return () => void set!.delete(listener);
   }
 
   return {
@@ -265,6 +320,38 @@ function createConnection(port: MessagePort, initialContext: MindooDBGuestContex
         );
       },
       quota: () => call<MindooDBGuestQuota>("deposit.quota"),
+    },
+    live: {
+      knock: (input) =>
+        call<MindooDBGuestAdmission>("knock.start", {
+          name: String(input?.name ?? "").trim().slice(0, 80),
+          ...(input?.for === "call" || input?.for === "chat" ? { want: input.for } : {}),
+        }),
+      cancelKnock: () => call<void>("knock.cancel"),
+      chat: {
+        open: () => call<{ messages: MindooDBGuestChatMessage[]; until?: number }>("chat.open"),
+        async send(input) {
+          const files = await Promise.all((input.files ?? []).map(async (file) => {
+            const bytes = await fileBytes(file.data);
+            return { name: file.name, type: file.type || "application/octet-stream", data: bytes.slice().buffer };
+          }));
+          await call<void>("chat.send", { text: String(input.text ?? ""), files }, files.map((file) => file.data));
+        },
+        file: async (messageId, fileId) => new Uint8Array(await call<ArrayBuffer | Uint8Array>("chat.file", { messageId, fileId })),
+        close: () => call<void>("chat.close"),
+        onMessages: (listener) => subscribe("chat.messages", listener as (value: never) => void),
+        onUntil: (listener) => subscribe("chat.until", listener as (value: never) => void),
+      },
+      call: {
+        join: () => call<MindooDBGuestCallMedia>("call.join"),
+        here: (identity) => call<void>("call.here", { identity }),
+        chat: (text) => call<void>("call.chat", { text }),
+        leave: () => call<void>("call.leave"),
+        onPeople: (listener) => subscribe("call.people", listener as (value: never) => void),
+        onChat: (listener) => subscribe("call.chat", listener as (value: never) => void),
+        onRekey: (listener) => subscribe("call.rekey", listener as (value: never) => void),
+        onEnded: (listener) => subscribe("call.ended", listener as (value: never) => void),
+      },
     },
     onThemeChange: (listener) => subscribe("theme", listener as (value: never) => void),
     onLocaleChange: (listener) => subscribe("locale", listener as (value: never) => void),
