@@ -123,4 +123,46 @@ describe("connectGuest", () => {
     (win as unknown as { parent: Window }).parent = win;
     await expect(connectGuest({ window: win })).rejects.toMatchObject({ code: "no-host" });
   });
+
+  it("reports the page height to the host while it changes, unless turned off", async () => {
+    const { win, deliver } = frame("https://app-events.mindoodb.com");
+    let height = 800;
+    const observers: Array<() => void> = [];
+    Object.assign(win, {
+      document: { documentElement: { get scrollHeight() { return height; } }, body: { get scrollHeight() { return height; } } },
+      ResizeObserver: class {
+        constructor(private callback: () => void) { observers.push(() => this.callback()); }
+        observe() {}
+        disconnect() { observers.length = 0; }
+      },
+      requestAnimationFrame: (callback: () => void) => { callback(); return 1; },
+    });
+    const channel = new MessageChannel();
+    const notices: unknown[] = [];
+    channel.port1.onmessage = (event) => notices.push(event.data);
+    const pending = connectGuest({ window: win });
+    deliver({ mindoodbGuest: 1, kind: "connect", context }, "https://haven-ext.mindoodb.com", [channel.port2]);
+    const guest = await pending;
+    height = 1400;
+    observers.forEach((notify) => notify());
+    height = 1400.4;
+    observers.forEach((notify) => notify());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(notices).toEqual([{ notify: "resize", data: { height: 800 } }, { notify: "resize", data: { height: 1400 } }]);
+    guest.close();
+    expect(observers).toHaveLength(0);
+    channel.port1.close();
+
+    const quiet = frame("https://app-events.mindoodb.com");
+    Object.assign(quiet.win, { document: (win as unknown as { document: unknown }).document, ResizeObserver: (win as unknown as { ResizeObserver: unknown }).ResizeObserver });
+    const second = new MessageChannel();
+    const none: unknown[] = [];
+    second.port1.onmessage = (event) => none.push(event.data);
+    const off = connectGuest({ window: quiet.win, autoResize: false });
+    quiet.deliver({ mindoodbGuest: 1, kind: "connect", context }, "https://haven-ext.mindoodb.com", [second.port2]);
+    (await off).close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(none).toEqual([]);
+    second.port1.close();
+  });
 });

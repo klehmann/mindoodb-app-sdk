@@ -1621,7 +1621,7 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
         await this.rpc.call("guestFolders.revoke", { databaseId: this.databaseId, folderId });
       },
       setSecret: async (folderId, secret) =>
-        await this.rpc.call<{ secret: string }>("guestFolders.setSecret", { databaseId: this.databaseId, folderId, secret }),
+        await this.rpc.call<{ secret: string; url?: string }>("guestFolders.setSecret", { databaseId: this.databaseId, folderId, secret }),
       setTeam: async (members) => {
         await this.rpc.call("guestFolders.setTeam", { databaseId: this.databaseId, members });
       },

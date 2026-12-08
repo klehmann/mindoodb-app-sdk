@@ -67,6 +67,16 @@ export interface MindooDBGuestResponse {
   error?: { code: MindooDBGuestErrorCode; message: string };
 }
 
+/**
+ * A notice from the page to the host, without an answer: `resize` tells the host the
+ * page's content height in CSS pixels, so the frame grows with it instead of
+ * scrolling inside (hosts that do not know it keep a fixed frame).
+ */
+export interface MindooDBGuestNotice {
+  notify: "resize";
+  data: { height: number };
+}
+
 export interface MindooDBGuestEvent {
   event: "theme" | "locale" | "ended";
   data?: unknown;

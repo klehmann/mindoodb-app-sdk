@@ -104,6 +104,12 @@ export interface ConnectGuestOptions {
   hostOrigins?: string[];
   /** How long to wait for the host, in ms (default 10000). */
   timeoutMs?: number;
+  /**
+   * Report the page's height to the host, so the frame grows with the content and
+   * the guest scrolls the whole page (default true). Turn it off for a page that
+   * fills the frame itself, e.g. with its own scrolling panes.
+   */
+  autoResize?: boolean;
   /** For tests: the window to talk to and listen on. */
   window?: Window;
 }
@@ -142,11 +148,42 @@ export function connectGuest(options: ConnectGuestOptions = {}): Promise<MindooD
       }
       clearTimeout(timer);
       win.removeEventListener("message", onMessage);
-      resolve(createConnection(port, context));
+      const connection = createConnection(port, context);
+      if (options.autoResize !== false) reportHeight(win, port, connection);
+      resolve(connection);
     }
     win.addEventListener("message", onMessage);
     parent.postMessage({ mindoodbGuest: MINDOODB_GUEST_PROTOCOL, kind: "hello" }, "*");
   });
+}
+
+/** Posts the document's height whenever it changes (ResizeObserver), until the connection closes. */
+function reportHeight(win: Window, port: MessagePort, connection: MindooDBGuestConnection) {
+  const doc = win.document;
+  const Observer = (win as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+  if (!doc?.documentElement || !Observer) return;
+  let last = 0;
+  let frame = 0;
+  const send = () => {
+    frame = 0;
+    const height = Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0));
+    if (height > 0 && Math.abs(height - last) > 1) {
+      last = height;
+      port.postMessage({ notify: "resize", data: { height } });
+    }
+  };
+  const schedule = () => {
+    if (!frame) frame = (win.requestAnimationFrame ?? ((callback: FrameRequestCallback) => win.setTimeout(callback, 16)))(send);
+  };
+  const observer = new Observer(schedule);
+  observer.observe(doc.documentElement);
+  if (doc.body) observer.observe(doc.body);
+  send();
+  const close = connection.close;
+  connection.close = () => {
+    observer.disconnect();
+    close();
+  };
 }
 
 async function fileBytes(data: MindooDBGuestFile["data"]): Promise<Uint8Array> {

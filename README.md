@@ -1396,7 +1396,7 @@ A guest folder link opens a generic folder page by default. An app can show its 
 ```
 
 ```ts
-await db.guestFolders.create({ ...folder, guestEntry: "speaker" });
+await db.guestFolders.create({ ...folder, guestEntry: "speaker", rememberDays: 30 }); // rememberDays: the guest may tick "remember this device"
 ```
 
 The guest host (haven-ext) asks for the secret, signs in with the link's tickets and shows `path` from the app's public origin in a frame under its own header (who invites, which server). The page talks to the host through `mindoodb-app-sdk/guest`:
@@ -1416,6 +1416,7 @@ guest.onThemeChange(applyTheme); guest.onLocaleChange(setLocale); guest.onEnded(
 - The page never sees keys, the secret or tokens; it reads the one document the link opens and hands in new documents (sealed for the team, `type` and fields of your choice). Members read hand-ins with the normal document API under `folder.uploadPrefix`; `delivery.by` is `"guest-ticket"`.
 - `uses` caps what the page gets, whatever the link carries. `databases` lists the logical databases whose links may open the page.
 - The page trusts haven-ext.mindoodb.com (and loopback hosts while it runs on loopback). Pass `connectGuest({ hostOrigins })` for a self-hosted guest host.
+- The frame grows with the page: `connectGuest` reports the document height to the host (`autoResize: false` for a page that fills the frame with its own scrolling panes).
 - Treat hand-ins as input from outside: check fields before showing or using them.
 
 ### Sealed channels
