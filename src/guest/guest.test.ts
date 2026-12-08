@@ -184,6 +184,9 @@ describe("connectGuest", () => {
     expect(guest.initialContext.invite?.kind).toBe("call");
     expect(await guest.live.knock({ name: "  Lena  " })).toMatchObject({ admitted: true, call: true });
     expect(calls[0]).toEqual(["knock.start", { name: "Lena" }]);
+    await guest.live.knock({ name: "Lena", for: "call" });
+    expect(calls[1]).toEqual(["knock.start", { name: "Lena", want: "call" }]);
+    calls.splice(1, 1);
     expect((await guest.live.chat.open()).messages[0].text).toBe("Willkommen");
     await guest.live.chat.send({ text: "Hallo", files: [{ name: "a.txt", type: "text/plain", data: new Uint8Array([1, 2]) }] });
     expect(calls.find(([method]) => method === "chat.send")![1]).toMatchObject({ text: "Hallo", files: [{ name: "a.txt", type: "text/plain" }] });

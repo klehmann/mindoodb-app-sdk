@@ -111,8 +111,10 @@ export interface MindooDBGuestLive {
   /**
    * Knock with this name and wait until a member answers (may take minutes).
    * `cancelKnock()` stops waiting; the call then rejects with code `ended`.
+   * `for`: what to knock for; by default what the link invites to. A guest of a
+   * chat invitation knocks with `for: "call"` to join a call running in that chat.
    */
-  knock(input: { name: string }): Promise<MindooDBGuestAdmission>;
+  knock(input: { name: string; for?: "call" | "chat" }): Promise<MindooDBGuestAdmission>;
   cancelKnock(): Promise<void>;
   chat: {
     /** Opens the chat the guest was let into; then `onMessages` follows every change. */
@@ -320,7 +322,11 @@ function createConnection(port: MessagePort, initialContext: MindooDBGuestContex
       quota: () => call<MindooDBGuestQuota>("deposit.quota"),
     },
     live: {
-      knock: (input) => call<MindooDBGuestAdmission>("knock.start", { name: String(input?.name ?? "").trim().slice(0, 80) }),
+      knock: (input) =>
+        call<MindooDBGuestAdmission>("knock.start", {
+          name: String(input?.name ?? "").trim().slice(0, 80),
+          ...(input?.for === "call" || input?.for === "chat" ? { want: input.for } : {}),
+        }),
       cancelKnock: () => call<void>("knock.cancel"),
       chat: {
         open: () => call<{ messages: MindooDBGuestChatMessage[]; until?: number }>("chat.open"),
