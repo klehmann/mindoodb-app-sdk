@@ -97,6 +97,9 @@ import type {
   MindooDBAppActivityEvent,
   MindooDBAppMailApi,
   MindooDBAppSecureLink,
+  MindooDBAppGuestFolder,
+  MindooDBAppGuestFolderApi,
+  MindooDBAppGuestFolderContent,
   MindooDBAppSecureLinkCreated,
   MindooDBAppMailDelegation,
   MindooDBAppDirectoryPerson,
@@ -4141,6 +4144,54 @@ function createDatabaseHandle(
       secret: input.secret.kind === "generated" ? mockSecret() : String(input.secret.value ?? ""),
     };
   };
+  /** Guest folders of the mock host (in memory; no tickets, no server). */
+  const mockGuestFolders = new Map<string, { folder: MindooDBAppGuestFolder; content: MindooDBAppGuestFolderContent }>();
+  const defaultGuestFolders: MindooDBAppGuestFolderApi = {
+    async policy() {
+      return { enabled: true, maxLifetimeDays: 365, maxBytes: 50 * 1024 * 1024 };
+    },
+    async create(input) {
+      if (!/^[a-z0-9]{1,40}$/.test(input.folderId)) throw new Error("folderId must be 1 to 40 lowercase letters and digits.");
+      if (mockGuestFolders.has(input.folderId)) throw new Error(`Guest folder ${input.folderId} exists already.`);
+      const ticket = `mock${input.folderId}`;
+      const folder: MindooDBAppGuestFolder = {
+        folderId: input.folderId,
+        displayName: input.displayName,
+        url: `https://haven-ext.mindoodb.com/folder#v1.mock-${input.folderId}`,
+        createdAt: new Date().toISOString(),
+        createdBy: "mock-user",
+        expiresAt: input.expiresAt,
+        secretKind: input.secret.kind,
+        ...(input.secret.hint ? { hint: input.secret.hint } : {}),
+        revoked: false,
+        expired: false,
+        ...(input.upload === false ? {} : { uploadPrefix: `memo_t${ticket}` }),
+        status: { signIns: 0, deliveries: 0, failedAttempts: 0, locked: false },
+      };
+      mockGuestFolders.set(input.folderId, { folder, content: { fields: structuredClone(input.fields), attachments: input.attachments ?? [] } });
+      return { folder: structuredClone(folder), url: folder.url, secret: input.secret.kind === "generated" ? mockSecret() : String(input.secret.value ?? "") };
+    },
+    async update(folderId, content) {
+      const entry = mockGuestFolders.get(folderId);
+      if (!entry) throw new Error(`Guest folder ${folderId} was not found.`);
+      entry.content = { fields: structuredClone(content.fields), attachments: content.attachments ?? [] };
+    },
+    async list() {
+      return [...mockGuestFolders.values()].reverse().map((entry) => structuredClone(entry.folder));
+    },
+    async revoke(folderId) {
+      const entry = mockGuestFolders.get(folderId);
+      if (entry) entry.folder.revoked = true;
+    },
+    async setSecret(folderId, secret) {
+      const entry = mockGuestFolders.get(folderId);
+      if (!entry) throw new Error(`Guest folder ${folderId} was not found.`);
+      entry.folder.secretKind = secret.kind;
+      if (entry.folder.status) entry.folder.status = { ...entry.folder.status, locked: false, failedAttempts: 0 };
+      return { secret: secret.kind === "generated" ? mockSecret() : String(secret.value ?? "") };
+    },
+    async setTeam() {},
+  };
   const defaultMail: MindooDBAppMailApi = {
     async groups() {
       return { supported: false };
@@ -4333,6 +4384,10 @@ function createDatabaseHandle(
     mail: {
       ...defaultMail,
       ...(methods as { mail?: Partial<MindooDBAppMailApi> }).mail,
+    },
+    guestFolders: {
+      ...defaultGuestFolders,
+      ...(methods as { guestFolders?: Partial<MindooDBAppGuestFolderApi> }).guestFolders,
     },
     async getFulltextSetup() {
       return fulltextSetup === null ? null : { ...fulltextSetup };
@@ -7680,6 +7735,20 @@ export function createFakeBridgeHost(
         return await state.getDatabase(String(params.databaseId)).mail.sharedWithMe();
       case "mail.teams":
         return await state.getDatabase(String(params.databaseId)).mail.teams();
+      case "guestFolders.policy":
+        return await state.getDatabase(String(params.databaseId)).guestFolders.policy();
+      case "guestFolders.create":
+        return await state.getDatabase(String(params.databaseId)).guestFolders.create(params as never);
+      case "guestFolders.update":
+        return await state.getDatabase(String(params.databaseId)).guestFolders.update(String(params.folderId), params as never);
+      case "guestFolders.list":
+        return await state.getDatabase(String(params.databaseId)).guestFolders.list();
+      case "guestFolders.revoke":
+        return await state.getDatabase(String(params.databaseId)).guestFolders.revoke(String(params.folderId));
+      case "guestFolders.setSecret":
+        return await state.getDatabase(String(params.databaseId)).guestFolders.setSecret(String(params.folderId), params.secret as never);
+      case "guestFolders.setTeam":
+        return await state.getDatabase(String(params.databaseId)).guestFolders.setTeam(Array.isArray(params.members) ? params.members.map(String) : []);
       case "mail.secureLinkPolicy":
         return await state.getDatabase(String(params.databaseId)).mail.secureLinkPolicy();
       case "mail.createSecureMessage":

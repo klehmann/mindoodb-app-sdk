@@ -53,6 +53,7 @@ export const MINDOODB_APP_DEFINITION_PERMISSIONS = [
   "calendarshare",
   "maildelegation",
   "securelinks",
+  "guestfolders",
   "sealedchannel",
   "live",
   "proposeapps",

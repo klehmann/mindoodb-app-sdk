@@ -314,6 +314,7 @@ export type MindooDBAppCapability =
   | "calendarshare"
   | "maildelegation"
   | "securelinks"
+  | "guestfolders"
   | "sealedchannel"
   | "live";
 
@@ -5627,6 +5628,91 @@ export interface MindooDBAppSecureLinkCreated {
   secret: string;
 }
 
+/**
+ * Guest folders (requires the `guestfolders` capability on a shared ticket
+ * database such as `gfolders_<name>`, mindoodb docs/accesscontrol.md §6.14): a
+ * folder a team keeps up to date for one person outside the tenant (a speaker:
+ * dates, contract, feedback reports) and, optionally, a way for them to hand
+ * in files (slides, receipts, bio and photo). Haven issues the guest tickets,
+ * keeps the keys and builds the haven-ext link (`/folder#…`); the app only
+ * gets the link and the secret to pass on.
+ *
+ * - The folder is one document, encrypted with a key that only the link and
+ *   the team carry; the guest reads it after entering the secret.
+ * - Hand-ins are documents whose id starts with {@link MindooDBAppGuestFolder.uploadPrefix},
+ *   sealed to the team's deposit key: every member of `team` opens them with
+ *   the normal document API (fields `subject`, `textBody`, `from`; attachments).
+ *   The guest can never read them back.
+ * - Everyone in the team sees and manages every folder of the database.
+ */
+export interface MindooDBAppGuestFolderApi {
+  /** Whether the tenant allows guest links here, and its limits. */
+  policy(): Promise<MindooDBAppSecureLinkPolicy>;
+  /** A new folder with its link. */
+  create(input: MindooDBAppGuestFolderInput): Promise<MindooDBAppGuestFolderCreated>;
+  /** Replace what the folder shows (fields and attachments). */
+  update(folderId: string, content: MindooDBAppGuestFolderContent): Promise<void>;
+  /** The database's folders, newest first, with what the server reports. */
+  list(): Promise<MindooDBAppGuestFolder[]>;
+  /** Withdraw the link: the guest can no longer open the folder or hand anything in. */
+  revoke(folderId: string): Promise<void>;
+  /** A new secret, e.g. after the link was locked; answers the new secret. */
+  setSecret(folderId: string, secret: MindooDBAppSecureLinkSecret): Promise<{ secret: string }>;
+  /**
+   * Who opens the hand-ins: the team's members (user names). Haven keeps the
+   * team group and its deposit key; the current user always belongs to it.
+   */
+  setTeam(members: string[]): Promise<void>;
+}
+
+/** What a folder shows. */
+export interface MindooDBAppGuestFolderContent {
+  /** Plain JSON the guest page renders (the app's own format, `kind` says which). */
+  fields: Record<string, unknown>;
+  /** Files in the folder (replace all of them). */
+  attachments?: Array<{ name: string; type: string; data: Uint8Array }>;
+}
+
+export interface MindooDBAppGuestFolderInput extends MindooDBAppGuestFolderContent {
+  /** Lower-case letters and digits; one folder per id (e.g. the speaker's id). */
+  folderId: string;
+  /** Shown to the guest before the secret ("Mindoo Events: Dr. Lena Hoffmann"). */
+  displayName: string;
+  /** Who opens hand-ins and manages the folder, besides the current user. */
+  team?: string[];
+  /** Hand-ins: how many documents and bytes in all; `false` for a folder only to read. */
+  upload?: { maxDocs: number; maxBytes?: number } | false;
+  /** ISO date-time. Capped by the tenant's limit. */
+  expiresAt: string;
+  /** Most sign-ins (default 200). */
+  maxSignIns?: number;
+  secret: MindooDBAppSecureLinkSecret;
+}
+
+export interface MindooDBAppGuestFolder {
+  folderId: string;
+  displayName: string;
+  url: string;
+  createdAt: string;
+  /** User name of the team member who made it. */
+  createdBy: string;
+  expiresAt: string;
+  secretKind: MindooDBAppSecureLinkSecret["kind"];
+  hint?: string;
+  revoked: boolean;
+  expired: boolean;
+  /** Hand-ins are the documents whose id starts with this (absent: a folder only to read). */
+  uploadPrefix?: string;
+  status?: MindooDBAppSecureLinkStatus;
+}
+
+export interface MindooDBAppGuestFolderCreated {
+  folder: MindooDBAppGuestFolder;
+  url: string;
+  /** The secret to pass on. Shown once; Haven does not keep it. */
+  secret: string;
+}
+
 /** What a person shares of their calendar with the user. */
 export type MindooDBAppCalendarShareLevel = "none" | "busy" | "business" | "all";
 
@@ -6599,6 +6685,12 @@ export interface MindooDBAppDatabase {
    * (`mail.*`); requires the `maildelegation` capability.
    */
   mail: MindooDBAppMailApi;
+  /**
+   * Folders for people outside the tenant, kept up to date by the team, with
+   * hand-ins (`guestFolders.*`); requires the `guestfolders` capability on a
+   * shared ticket database (`gfolders_<name>`).
+   */
+  guestFolders: MindooDBAppGuestFolderApi;
   /**
    * Read the database's full-text index configuration from the synced
    * `dbsetup` document. Resolves to `null` when full-text indexing has
