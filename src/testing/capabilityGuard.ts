@@ -190,6 +190,7 @@ export function guardDatabase(
       (method) => (SECURE_LINK_METHODS.has(method) ? ["securelinks"] : ["maildelegation"]),
       check("mail."),
     ),
+    guestFolders: guardApi(database.guestFolders, () => ["guestfolders"], check("guestFolders.")),
     filing: (store: string) =>
       guardApi(database.filing(store), (method) => FILING_REQUIREMENTS[method] ?? READ, check("filing.")),
   };

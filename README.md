@@ -1353,6 +1353,32 @@ await db.mail.revokeSecureLink(id);
 - Needs the `securelinks` permission on the database. The tenant must allow guest links (`guestTickets`, mindoodb docs/accesscontrol.md §6.14); otherwise `secureLinkPolicy()` says why not.
 - What guests send arrives as a delivery in the account's inbox: `delivery: { by: "guest-ticket", ticketId }`, `localOnly: true`, signed by the ticket key. Treat it as a message only, never as an event or a setting.
 
+### Guest folders (a team's folder for one outside person, with hand-ins)
+
+For a database whose id starts with a shared ticket prefix (`evspk_<site>`, mindoodb docs/accesscontrol.md §6.14), a team keeps a folder for someone outside the tenant (a speaker: dates, contract, feedback reports) and lets them hand in files. One link (`/folder#…` on haven-ext) opens both after the secret.
+
+```ts
+await db.guestFolders.setTeam(["CN=Anna Berger/O=acme", "CN=Ben Okafor/O=acme"]); // who opens hand-ins
+const { url, secret, folder } = await db.guestFolders.create({
+  folderId: speakerId,                              // lower-case letters and digits
+  displayName: "Mindoo Events: Dr. Lena Hoffmann",  // shown before the secret
+  fields: { kind: "mindoo-events/speaker", sessions, deadlines, reports },
+  attachments: [{ name: "contract.pdf", type: "application/pdf", data }],
+  upload: { maxDocs: 30 },                          // or false: only to read
+  expiresAt, secret: { kind: "generated" },
+});
+await db.guestFolders.update(speakerId, { fields, attachments }); // what the folder shows now
+await db.guestFolders.list();       // every folder of the database, with sign-ins, deliveries, lock
+await db.documents.query({ idPrefix: folder.uploadPrefix });     // the hand-ins (subject, textBody, attachments)
+await db.guestFolders.setSecret(speakerId, { kind: "generated" });
+await db.guestFolders.revoke(speakerId);
+```
+
+- Needs the `guestfolders` permission on a shared ticket database; the tenant must allow guest links (`guestTickets`).
+- Every member of the team sees and manages every folder; the folder's key travels in the link and in a record only the team reads.
+- Hand-ins are sealed to the team's deposit key: the guest cannot read them back, the gateway or server never sees them in clear.
+- The mock session keeps folders in memory.
+
 ### Sealed channels
 
 Some services join the user's tenant as a member of their own and then talk to your app over HTTP — the MindooMail bridge is the first. A sealed channel is how you reach one without your app ever touching key material.

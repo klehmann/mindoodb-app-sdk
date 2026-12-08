@@ -106,6 +106,9 @@ import type {
   MindooDBAppSecureLink,
   MindooDBAppSecureLinkCreated,
   MindooDBAppSecureLinkPolicy,
+  MindooDBAppGuestFolder,
+  MindooDBAppGuestFolderApi,
+  MindooDBAppGuestFolderCreated,
   MindooDBAppFreeBusyResult,
   MindooDBAppColleagueCalendar,
   MindooDBAppSharedCalendar,
@@ -1040,6 +1043,7 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
   public readonly directory: MindooDBAppDirectoryApi;
   public readonly calendar: MindooDBAppCalendarApi;
   public readonly mail: MindooDBAppMailApi;
+  public readonly guestFolders: MindooDBAppGuestFolderApi;
 
   constructor(
     private readonly rpc: PortRpcClient,
@@ -1583,6 +1587,44 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
       },
       setSecureLinkSecret: async (id, secret) =>
         await this.rpc.call<{ secret: string }>("mail.setSecureLinkSecret", { databaseId: this.databaseId, id, secret }),
+    };
+
+    this.guestFolders = {
+      policy: async () => {
+        try {
+          return await this.rpc.call<MindooDBAppSecureLinkPolicy>("guestFolders.policy", { databaseId: this.databaseId });
+        } catch (error) {
+          // Older hosts do not know guest folders.
+          if (isMethodNotFoundError(error)) return { enabled: false, reason: "unsupported", maxLifetimeDays: 0, maxBytes: 0 };
+          throw error;
+        }
+      },
+      create: async (input) =>
+        await this.rpc.call<MindooDBAppGuestFolderCreated>("guestFolders.create", {
+          databaseId: this.databaseId,
+          ...input,
+          attachments: (input.attachments ?? []).map((a) => ({ name: a.name, type: a.type, data: a.data })),
+        }),
+      update: async (folderId, content) => {
+        await this.rpc.call("guestFolders.update", {
+          databaseId: this.databaseId,
+          folderId,
+          fields: content.fields,
+          attachments: (content.attachments ?? []).map((a) => ({ name: a.name, type: a.type, data: a.data })),
+        });
+      },
+      list: async () => {
+        const found = await this.rpc.call<MindooDBAppGuestFolder[]>("guestFolders.list", { databaseId: this.databaseId });
+        return Array.isArray(found) ? found : [];
+      },
+      revoke: async (folderId) => {
+        await this.rpc.call("guestFolders.revoke", { databaseId: this.databaseId, folderId });
+      },
+      setSecret: async (folderId, secret) =>
+        await this.rpc.call<{ secret: string }>("guestFolders.setSecret", { databaseId: this.databaseId, folderId, secret }),
+      setTeam: async (members) => {
+        await this.rpc.call("guestFolders.setTeam", { databaseId: this.databaseId, members });
+      },
     };
 
     this.attachments = {
