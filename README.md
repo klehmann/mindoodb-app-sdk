@@ -1409,7 +1409,7 @@ guest.initialContext;                          // { appId, entry, displayName, s
 const folder = await guest.read.document();    // { data, attachments: [{ name, type, size }] }
 const pdf = await guest.read.attachment("contract.pdf");
 await guest.deposit.send({ type: "speaker.slides", fields: { session: "s1" }, attachments: [file] });
-await guest.deposit.quota();                   // { docs, maxDocs, bytes, maxBytes }
+await guest.deposit.quota();                   // { docs, bytes } handed in from this browser (+ limits when known)
 guest.onThemeChange(applyTheme); guest.onLocaleChange(setLocale); guest.onEnded(showEnded);
 ```
 

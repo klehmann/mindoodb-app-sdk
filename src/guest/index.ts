@@ -55,10 +55,14 @@ export interface MindooDBGuestDepositInput {
   attachments?: MindooDBGuestFile[];
 }
 
+/**
+ * What this browser handed in with the link so far. The limits are known only when
+ * the link carries them; the server refuses a hand-in over the limit with code `quota`.
+ */
 export interface MindooDBGuestQuota {
   docs: number;
-  maxDocs: number;
   bytes: number;
+  maxDocs?: number;
   maxBytes?: number;
 }
 
@@ -82,7 +86,7 @@ export interface MindooDBGuestConnection {
   deposit: {
     /** Hands in a new document, sealed for the team (needs `deposit`). Answers its id. */
     send(input: MindooDBGuestDepositInput): Promise<{ id: string }>;
-    /** How much the link still takes. */
+    /** What this browser handed in so far, and the link's limits when known. */
     quota(): Promise<MindooDBGuestQuota>;
   };
   onThemeChange(listener: (theme: MindooDBGuestContext["theme"]) => void): () => void;
