@@ -1411,6 +1411,15 @@ const pdf = await guest.read.attachment("contract.pdf");
 await guest.deposit.send({ type: "speaker.slides", fields: { session: "s1" }, attachments: [file] });
 await guest.deposit.quota();                   // { docs, bytes } handed in from this browser (+ limits when known)
 guest.onThemeChange(applyTheme); guest.onLocaleChange(setLocale); guest.onEnded(showEnded);
+
+// Call and chat links (guest entry with `uses: ["live"]`, Mindoo Chat):
+const admission = await guest.live.knock({ name: "Lena Hoffmann" }); // waits for a member
+if (admission.chat) await guest.live.chat.open();                   // then guest.live.chat.onMessages(…)
+if (admission.call) {
+  const media = await guest.live.call.join();                        // url, token, mediaKey: join the media yourself
+  await guest.live.call.here(myMediaIdentity);                       // the host says on the call channel who you are
+  guest.live.call.onRekey((key) => room.setMediaKey(key));
+}
 ```
 
 - The page never sees keys, the secret or tokens; it reads the one document the link opens and hands in new documents (sealed for the team, `type` and fields of your choice). Members read hand-ins with the normal document API under `folder.uploadPrefix`; `delivery.by` is `"guest-ticket"`.
