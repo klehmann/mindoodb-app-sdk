@@ -563,7 +563,7 @@ describe("app definition guest pages", () => {
       [{ path: "guest/./x.html" }, /path/],
       [{ path: "https://evil.example.com/x.html" }, /path/],
       [{ path: "x.html?a=1" }, /path/],
-      [{ uses: ["read", "live"] }, /uses/],
+      [{ uses: ["read", "call"] }, /uses/],
       [{ uses: [] }, /uses/],
       [{ databases: ["other"] }, /undeclared/],
       [{ id: "Speaker" }, /id/],

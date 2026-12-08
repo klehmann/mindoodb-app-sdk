@@ -165,4 +165,51 @@ describe("connectGuest", () => {
     expect(none).toEqual([]);
     second.port1.close();
   });
+
+  it("live: knocks, opens the chat, joins the call and follows its events", async () => {
+    const { win, deliver } = frame("https://app-chat.mindoodb.com");
+    const calls: Array<[string, unknown]> = [];
+    const channel = host((method, params) => {
+      calls.push([method, params]);
+      if (method === "knock.start") return { admitted: true, by: "Anna", call: true, chat: true };
+      if (method === "chat.open") return { messages: [{ id: "m1", author: "Anna", member: true, mine: false, text: "Willkommen", files: [], at: 1 }] };
+      if (method === "chat.file") return new Uint8Array([7]).buffer;
+      if (method === "call.join") return { url: "wss://media.example.com", token: "T", mediaKey: "K", callId: "c1" };
+      return null;
+    });
+    const pending = connectGuest({ window: win, autoResize: false });
+    deliver({ mindoodbGuest: 1, kind: "connect", context: { ...context, uses: ["live"], invite: { kind: "call", title: "Planung" } } }, "https://haven-ext.mindoodb.com", [channel.port2]);
+    const guest = await pending;
+    expect(guest.initialContext.invite?.kind).toBe("call");
+    expect(await guest.live.knock({ name: "  Lena  " })).toMatchObject({ admitted: true, call: true });
+    expect(calls[0]).toEqual(["knock.start", { name: "Lena" }]);
+    expect((await guest.live.chat.open()).messages[0].text).toBe("Willkommen");
+    await guest.live.chat.send({ text: "Hallo", files: [{ name: "a.txt", type: "text/plain", data: new Uint8Array([1, 2]) }] });
+    expect(calls.find(([method]) => method === "chat.send")![1]).toMatchObject({ text: "Hallo", files: [{ name: "a.txt", type: "text/plain" }] });
+    expect([...(await guest.live.chat.file("m1", "f1"))]).toEqual([7]);
+    expect(await guest.live.call.join()).toEqual({ url: "wss://media.example.com", token: "T", mediaKey: "K", callId: "c1" });
+    await guest.live.call.here("identity-1");
+    expect(calls.find(([method]) => method === "call.here")![1]).toEqual({ identity: "identity-1" });
+
+    const people: unknown[] = [];
+    const keys: string[] = [];
+    const ends: string[] = [];
+    const messages: unknown[] = [];
+    guest.live.call.onPeople((list) => people.push(list));
+    guest.live.call.onRekey((key) => keys.push(key));
+    guest.live.call.onEnded((reason) => ends.push(reason));
+    guest.live.chat.onMessages((list) => messages.push(list));
+    channel.port1.postMessage({ event: "call.people", data: [{ identity: "i2", name: "Anna", kind: "member", confirmed: true }] });
+    channel.port1.postMessage({ event: "call.rekey", data: "K2" });
+    channel.port1.postMessage({ event: "chat.messages", data: [] });
+    channel.port1.postMessage({ event: "call.ended", data: "removed" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(people).toEqual([[{ identity: "i2", name: "Anna", kind: "member", confirmed: true }]]);
+    expect(keys).toEqual(["K2"]);
+    expect(messages).toEqual([[]]);
+    expect(ends).toEqual(["removed"]);
+    guest.close();
+    channel.port1.close();
+  });
 });
+
