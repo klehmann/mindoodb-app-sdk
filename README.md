@@ -1396,7 +1396,7 @@ A guest folder link opens a generic folder page by default. An app can show its 
 ```
 
 ```ts
-await db.guestFolders.create({ ...folder, guestEntry: "speaker" });
+await db.guestFolders.create({ ...folder, guestEntry: "speaker", rememberDays: 30 }); // rememberDays: the guest may tick "remember this device"
 ```
 
 The guest host (haven-ext) asks for the secret, signs in with the link's tickets and shows `path` from the app's public origin in a frame under its own header (who invites, which server). The page talks to the host through `mindoodb-app-sdk/guest`:

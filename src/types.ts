@@ -5693,6 +5693,13 @@ export interface MindooDBAppGuestFolderInput extends MindooDBAppGuestFolderConte
    * app's public origin) in the guest host instead of the generic folder page.
    */
   guestEntry?: string;
+  /**
+   * "Remember this device": days (1 to 30) the guest's browser may come back
+   * without the secret after entering it once, if the guest ticks the box. Bound to
+   * a key in that browser; revoking, a new secret or the lock end it. Omit for
+   * shared or public devices.
+   */
+  rememberDays?: number;
 }
 
 export interface MindooDBAppGuestFolder {
