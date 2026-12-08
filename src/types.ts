@@ -5630,7 +5630,7 @@ export interface MindooDBAppSecureLinkCreated {
 
 /**
  * Guest folders (requires the `guestfolders` capability on a shared ticket
- * database such as `evspk_<site>`, mindoodb docs/accesscontrol.md §6.14): a
+ * database such as `gfolders_<name>`, mindoodb docs/accesscontrol.md §6.14): a
  * folder a team keeps up to date for one person outside the tenant (a speaker:
  * dates, contract, feedback reports) and, optionally, a way for them to hand
  * in files (slides, receipts, bio and photo). Haven issues the guest tickets,
@@ -6688,7 +6688,7 @@ export interface MindooDBAppDatabase {
   /**
    * Folders for people outside the tenant, kept up to date by the team, with
    * hand-ins (`guestFolders.*`); requires the `guestfolders` capability on a
-   * shared ticket database (`evspk_<site>`).
+   * shared ticket database (`gfolders_<name>`).
    */
   guestFolders: MindooDBAppGuestFolderApi;
   /**

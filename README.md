@@ -1355,7 +1355,7 @@ await db.mail.revokeSecureLink(id);
 
 ### Guest folders (a team's folder for one outside person, with hand-ins)
 
-For a database whose id starts with a shared ticket prefix (`evspk_<site>`, mindoodb docs/accesscontrol.md §6.14), a team keeps a folder for someone outside the tenant (a speaker: dates, contract, feedback reports) and lets them hand in files. One link (`/folder#…` on haven-ext) opens both after the secret.
+For a database whose id starts with a shared ticket prefix (`gfolders_<name>`, mindoodb docs/accesscontrol.md §6.14), a team keeps a folder for someone outside the tenant (a speaker: dates, contract, feedback reports) and lets them hand in files. One link (`/folder#…` on haven-ext) opens both after the secret.
 
 ```ts
 await db.guestFolders.setTeam(["CN=Anna Berger/O=acme", "CN=Ben Okafor/O=acme"]); // who opens hand-ins
