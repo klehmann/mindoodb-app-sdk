@@ -53,6 +53,31 @@ describe("session.apps", () => {
     expect(mock.apps.sent().map((entry) => entry.targetId)).toEqual(["t1", "gone"]);
   });
 
+  it("opens another app, in the mock session and over the bridge", async () => {
+    const mock = createMockMindooDBAppSession({ databases: [] });
+    const session = await mock.bridge.connect();
+    await expect(session.apps.open({ appId: " " })).rejects.toThrow(/appId/);
+    expect(await session.apps.open({ appId: "mindoodb-app-cms", databaseId: "mindoocms_booking", installUrl: "https://app-cms.mindoodb.com/" })).toEqual({ status: "opened" });
+    mock.apps.answerOpen((input) => ({ status: input.installUrl ? "installed" : "notInstalled" }));
+    expect(await session.apps.open({ appId: "mindoodb-app-cms" })).toEqual({ status: "notInstalled" });
+    expect(mock.apps.opened()).toEqual([
+      { appId: "mindoodb-app-cms", databaseId: "mindoocms_booking", installUrl: "https://app-cms.mindoodb.com/" },
+      { appId: "mindoodb-app-cms" },
+    ]);
+
+    const host = createFakeBridgeHost({ databases: [] });
+    host.install();
+    try {
+      const bridged = await createMindooDBAppBridge().connect();
+      host.apps.answerOpen({ status: "declined" });
+      // A document goes only with its database.
+      expect(await bridged.apps.open({ appId: "mindoodb-app-cms", docId: "lost" })).toEqual({ status: "declined" });
+      expect(host.apps.opened()).toEqual([{ appId: "mindoodb-app-cms" }]);
+    } finally {
+      host.dispose();
+    }
+  });
+
   it("sends over the bridge and hands incoming content with offers, sender and reply (Level 2)", async () => {
     const host = createFakeBridgeHost({ databases: [] });
     host.install();

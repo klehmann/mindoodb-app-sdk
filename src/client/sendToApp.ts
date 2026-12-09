@@ -5,6 +5,8 @@ import {
   MINDOODB_APP_SEND_MAX_TOTAL_BYTES,
   type MindooDBAppContentOffer,
   type MindooDBAppDocumentReference,
+  type MindooDBAppOpenAppInput,
+  type MindooDBAppOpenAppResult,
   type MindooDBAppSendApi,
   type MindooDBAppSendInput,
   type MindooDBAppSendResult,
@@ -124,6 +126,25 @@ export class MindooDBAppSendApiImpl implements MindooDBAppSendApi {
       if (isUnknownMethod(error)) {
         // An older Haven: no app can be offered.
         return [];
+      }
+      throw error;
+    }
+  }
+
+  async open(input: MindooDBAppOpenAppInput): Promise<MindooDBAppOpenAppResult> {
+    const appId = typeof input?.appId === "string" ? input.appId.trim() : "";
+    if (!appId) throw new TypeError("apps.open needs an appId.");
+    const params = {
+      appId,
+      ...(input.databaseId ? { databaseId: String(input.databaseId) } : {}),
+      ...(input.databaseId && input.docId ? { docId: String(input.docId) } : {}),
+      ...(input.installUrl ? { installUrl: String(input.installUrl).trim() } : {}),
+    };
+    try {
+      return await this.rpc.call<MindooDBAppOpenAppResult>("apps.open", params);
+    } catch (error) {
+      if (isUnknownMethod(error)) {
+        return { status: "unavailable", message: "This Haven cannot open other apps yet." };
       }
       throw error;
     }

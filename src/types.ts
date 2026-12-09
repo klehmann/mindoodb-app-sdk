@@ -2180,6 +2180,49 @@ export interface MindooDBAppSendApi {
   targets(query: MindooDBAppSendTargetQuery): Promise<MindooDBAppSendTarget[]>;
   /** Sends to `targetId`, or lets the user pick the app in Haven's picker. */
   send(input: MindooDBAppSendInput): Promise<MindooDBAppSendResult>;
+  /**
+   * Opens another app of the same tenant, e.g. Mindoo Booking's "Edit web design"
+   * opening Mindoo CMS on the booking website. With `databaseId` (the other app's
+   * logical database id) Haven hands that app the database, and `docId` when given,
+   * through its `links.onOpened`.
+   *
+   * When the app is not installed for the tenant, Haven offers to install it, from
+   * the App Store or (with `installUrl`) from the app's own address, and opens it
+   * after the user confirmed. It never installs without asking.
+   */
+  open(input: MindooDBAppOpenAppInput): Promise<MindooDBAppOpenAppResult>;
+}
+
+/** What {@link MindooDBAppSendApi.open} opens. */
+export interface MindooDBAppOpenAppInput {
+  /** The app's `appId` from its `haven-app.json`, e.g. `mindoodb-app-cms`. */
+  appId: string;
+  /** A logical database id of that app; the app gets it in `links.onOpened`. */
+  databaseId?: string;
+  /** A document of that database, handed over with it. */
+  docId?: string;
+  /**
+   * Where the app comes from when it is not installed: its origin (or its
+   * `haven-app.json` URL). Haven reads the definition there itself and installs only
+   * an app with this `appId`, after showing the user what it would get. An App Store
+   * app with this address is installed from the store.
+   */
+  installUrl?: string;
+}
+
+/**
+ * What became of {@link MindooDBAppSendApi.open}:
+ * - `opened`: the installed app started or came to the front.
+ * - `installed`: the user installed it just now, and it opened.
+ * - `declined`: Haven asked to install it, and the user said no.
+ * - `notInstalled`: not installed for the tenant, and Haven has nothing to install
+ *   it from (no App Store entry, no `installUrl`), or the address holds another app.
+ * - `noDatabase`: installed, but it does not map `databaseId` (Haven tells the user).
+ * - `unavailable`: an older Haven, or no tenant to open it in; `message` says why.
+ */
+export interface MindooDBAppOpenAppResult {
+  status: "opened" | "installed" | "declined" | "notInstalled" | "noDatabase" | "unavailable";
+  message?: string;
 }
 
 export type MindooDBAppIncomingContentHandler = (
