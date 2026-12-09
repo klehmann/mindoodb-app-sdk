@@ -20,6 +20,8 @@ import type {
   MindooDBAppIncomingResult,
   MindooDBAppIncomingSender,
   MindooDBAppIncomingSource,
+  MindooDBAppOpenAppInput,
+  MindooDBAppOpenAppResult,
   MindooDBAppSendApi,
   MindooDBAppSendInput,
   MindooDBAppSendResult,
@@ -42,6 +44,10 @@ export interface MockSendAppsController {
   sent(): MockSentContent[];
   /** What `send()` answers (default `{ status: "accepted" }`); a function sees the send. */
   answerSend(answer: MindooDBAppSendResult | ((sent: MockSentContent) => MindooDBAppSendResult | Promise<MindooDBAppSendResult>)): void;
+  /** Every `session.apps.open()`, oldest first. */
+  opened(): MindooDBAppOpenAppInput[];
+  /** What `open()` answers (default `{ status: "opened" }`); a function sees the request. */
+  answerOpen(answer: MindooDBAppOpenAppResult | ((input: MindooDBAppOpenAppInput) => MindooDBAppOpenAppResult | Promise<MindooDBAppOpenAppResult>)): void;
 }
 
 /** `session.apps` for tests: the targets are what the test sets. */
@@ -49,6 +55,19 @@ export function createMockSendApps() {
   let targets: MindooDBAppSendTarget[] = [];
   const sentLog: MockSentContent[] = [];
   let answer: Parameters<MockSendAppsController["answerSend"]>[0] = { status: "accepted" };
+  const openLog: MindooDBAppOpenAppInput[] = [];
+  let openAnswer: Parameters<MockSendAppsController["answerOpen"]>[0] = { status: "opened" };
+
+  async function openApp(input: MindooDBAppOpenAppInput): Promise<MindooDBAppOpenAppResult> {
+    const entry: MindooDBAppOpenAppInput = {
+      appId: String(input?.appId ?? ""),
+      ...(input?.databaseId ? { databaseId: String(input.databaseId) } : {}),
+      ...(input?.databaseId && input.docId ? { docId: String(input.docId) } : {}),
+      ...(input?.installUrl ? { installUrl: String(input.installUrl) } : {}),
+    };
+    openLog.push(entry);
+    return typeof openAnswer === "function" ? await openAnswer({ ...entry }) : { ...openAnswer };
+  }
 
   function record(payload: MindooDBAppSendPayload): MockSentContent {
     const entry: MockSentContent = {
@@ -79,6 +98,10 @@ export function createMockSendApps() {
     async send(input: MindooDBAppSendInput) {
       return await answerFor(record(await toSendPayload(input)));
     },
+    async open(input: MindooDBAppOpenAppInput) {
+      if (!input?.appId?.trim()) throw new TypeError("apps.open needs an appId.");
+      return await openApp(input);
+    },
   };
 
   async function dispatch(method: string, params: unknown) {
@@ -87,6 +110,8 @@ export function createMockSendApps() {
         return { result: listTargets((params ?? {}) as MindooDBAppSendTargetQuery) };
       case "apps.send":
         return { result: await answerFor(record(params as MindooDBAppSendPayload)) };
+      case "apps.open":
+        return { result: await openApp((params ?? {}) as MindooDBAppOpenAppInput) };
       default:
         return undefined;
     }
@@ -99,6 +124,10 @@ export function createMockSendApps() {
     sent: () => sentLog.map((entry) => ({ ...entry, offers: entry.offers.map((offer) => ({ ...offer })), files: [...entry.files] })),
     answerSend(next) {
       answer = next;
+    },
+    opened: () => openLog.map((entry) => ({ ...entry })),
+    answerOpen(next) {
+      openAnswer = next;
     },
   };
 

@@ -692,6 +692,23 @@ const result = await session.apps.send({
 - `application/x-mindoo-document` is a JSON `MindooDBAppDocumentReference` (`url`, `appId`, `databaseId`, `docId`, `title?`, `type?`); `parseMindooDBAppDocumentReference(data)` reads it safely. Offer it in drags too.
 - In tests, `mock.apps.setTargets()`, `mock.apps.sent()` and `mock.apps.answerSend()` play Haven's side of sending; over the bridge (`createFakeBridgeHost`, the browser test host) `host.incoming.emit({ acceptId, items, offers, from })` delivers content once the app subscribed and resolves with its answer, `reply` included.
 
+### Opening another app (`session.apps.open`)
+
+An app can open another app of its tenant, e.g. Mindoo Booking's "Edit web design" opens Mindoo CMS on the booking website:
+
+```ts
+const result = await session.apps.open({
+  appId: "mindoodb-app-cms",
+  databaseId: "mindoocms_booking", // the other app's logical database id; it gets it in links.onOpened
+  installUrl: "https://app-cms.mindoodb.com/", // where to install it from when it is missing
+});
+// result.status: "opened" | "installed" | "declined" | "notInstalled" | "noDatabase" | "unavailable"
+```
+
+- Installed for the tenant: Haven starts the app or brings it to the front and hands it `{ databaseId, docId }` through `links.onOpened`, as for a link.
+- Not installed: Haven asks the user whether to install it, from the App Store when it lists an app at that address, else from `installUrl` (Haven reads the definition there itself and shows what the app would get). It installs only an app with that `appId`, never without asking, and opens it afterwards (`installed`). The user's no is `declined`.
+- In tests, `mock.apps.opened()` lists the calls and `mock.apps.answerOpen()` sets the answer (default `opened`).
+
 ### Quick actions (iOS Shortcuts, Action Button, Siri)
 
 An app can offer a few actions that run from outside Haven. In Haven's iOS app they appear in Shortcuts as "Run Haven action", so the user can put "Start timer" or "New task" on the iPhone's Action Button, ask Siri, or build their own shortcut around it. Declare them in `haven-app.json`:
