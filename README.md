@@ -1510,6 +1510,7 @@ if (gateway?.eventsUrl) {
 - `null` means the tenant names no gateway, or the host predates the method.
 - `eventsUrl` / `bookingUrl` are what the admin set in the tenant policy (an own domain behind a reverse proxy, or the fixed name), else the fixed name the host computed. A shared gateway gives every tenant `e-<tenantId>.<siteBaseHost>` (Events) and `b-<tenantId>.<siteBaseHost>` (Booking). Either is `null` when no address is known.
 - The fixed names are computed with pure helpers, shared with the gateway: `eventSiteHostLabel(app, tenantId)` gives the DNS label (`e-acme`; a tenant id with `_`, more than 61 characters or a trailing `-` becomes `e-t<12 hex digits of sha256(tenantId)>`), `eventSiteOrigin(app, tenantId, siteBaseHost)` the origin (`https`, `http` on loopback names such as `localhost:4780`), and `parseEventSiteUrl(value)` checks an own address (an `https` origin without path).
+- `gatewayUsername` (optional) is the gateway's user in the tenant directory as a canonical name, e.g. `CN=events-gateway/O=acme`: the member Haven approved when the gateway joined. Pass it to `documents.addRecipients` to let the gateway read a sealed group, such as the website's key group it needs to publish the site. It is absent when the host does not know it (the gateway has not joined yet, or an older host).
 - In tests, `createFakeBridgeHost({ eventGateway })` and the mock session answer with the configured value.
 
 ### Mail accounts
@@ -3481,7 +3482,7 @@ Connect options: `launchId?`, `targetOrigin?`, `connectTimeoutMs?`.
 | `sealedChannelRequest(input)`         | `Promise<T>`                         |
 | `closeSealedChannel(channelId)`       | `Promise<void>`                      |
 | `getMediaGateway()`                   | `Promise<MindooDBAppMediaGateway \| null>` — the tenant's media gateway for calls |
-| `getEventGateway()`                   | `Promise<MindooDBAppEventGateway \| null>` — the tenant's event and booking gateway and its website addresses |
+| `getEventGateway()`                   | `Promise<MindooDBAppEventGateway \| null>` — the tenant's event and booking gateway, its website addresses and (optional) its directory user `gatewayUsername` |
 | `getDevice()`                         | `Promise<MindooDBAppDeviceInfo \| null>` |
 | `accounts.list()`                     | `Promise<MindooDBAppAccountSummary[]>` |
 | `accounts.request(input)`             | `Promise<MindooDBAppAccountRequestResult>` |

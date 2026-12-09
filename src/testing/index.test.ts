@@ -8,6 +8,7 @@ import { createMindooDBTextBuffer } from "../textBuffer";
 import {
   createFakeBridgeHost,
   createMockMindooDBAppBridge,
+  createMockMindooDBAppSession,
 } from "./index";
 import type {
   MindooDBAppQueryResult,
@@ -104,6 +105,35 @@ describe("mindoodb-app-sdk/testing", () => {
     const bare = await createMindooDBAppBridge().connect();
     await expect(bare.getEventGateway()).resolves.toBeNull();
     none.dispose();
+  });
+
+  it("passes the gateway's directory user (gatewayUsername) through, and leaves it out when unset", async () => {
+    const gateway = {
+      gatewayUrl: "https://eventgw1.example.com",
+      eventsUrl: "https://e-acme.eventgw1.example.com",
+      bookingUrl: null,
+      gatewayUsername: "CN=events-gateway/O=acme",
+      tenantId: "acme",
+    };
+    const mock = createFakeBridgeHost({ eventGateway: gateway });
+    mock.install();
+    const session = await createMindooDBAppBridge().connect();
+    const answer = await session.getEventGateway();
+    expect(answer?.gatewayUsername).toBe("CN=events-gateway/O=acme");
+    expect(answer).toEqual(gateway);
+    mock.dispose();
+
+    const { gatewayUsername: _unused, ...withoutUser } = gateway;
+    const older = createFakeBridgeHost({ eventGateway: withoutUser });
+    older.install();
+    const olderSession = await createMindooDBAppBridge().connect();
+    const olderAnswer = await olderSession.getEventGateway();
+    expect(olderAnswer).not.toHaveProperty("gatewayUsername");
+    older.dispose();
+
+    // The in-process mock session answers the same.
+    const inProcess = await createMockMindooDBAppSession({ eventGateway: gateway }).bridge.connect();
+    await expect(inProcess.getEventGateway()).resolves.toEqual(gateway);
   });
 
   it("answers getMediaGateway with the configured gateway, and null without one", async () => {
