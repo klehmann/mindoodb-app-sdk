@@ -220,6 +220,8 @@ export {
   readMindooTable,
 } from "./table";
 export type { MindooTable, MindooTableCell, MindooTableCells, MindooTableColumn, MindooTableColumnType } from "./table";
+export { CSV_MIME_TYPE, crc32, mindooTableToCsv, mindooTableToXlsx, XLSX_MIME_TYPE, zipStored } from "./xlsx";
+export type { MindooTableCsvOptions, MindooTableXlsxOptions } from "./xlsx";
 export type { ListingBlock, ListingInline } from "./listingMarkdown";
 export { installHavenStorageShim } from "./client/havenStorageShim";
 export type {
