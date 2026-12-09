@@ -165,6 +165,21 @@ describe("mindoodb-app-sdk/testing", () => {
     mock.dispose();
   });
 
+  it("asks for declared databases: declined by default, else what the test says", async () => {
+    const mock = createFakeBridgeHost();
+    mock.install();
+    const session = await createMindooDBAppBridge().connect();
+    await expect(session.requestDatabases({ databaseIds: ["website"] })).resolves.toEqual({ status: "declined", granted: [] });
+    expect(mock.requestedDatabases).toEqual([{ databaseIds: ["website"] }]);
+    mock.dispose();
+
+    const granting = createFakeBridgeHost({ requestDatabases: (input) => ({ status: "granted", granted: input.databaseIds ?? [], relaunch: true }) });
+    granting.install();
+    const again = await createMindooDBAppBridge().connect();
+    await expect(again.requestDatabases({ databaseIds: ["website"] })).resolves.toEqual({ status: "granted", granted: ["website"], relaunch: true });
+    granting.dispose();
+  });
+
   it("returns the configured proposeApp outcome", async () => {
     const mock = createFakeBridgeHost({
       proposeApp: (input) => ({

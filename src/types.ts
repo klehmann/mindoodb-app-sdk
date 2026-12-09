@@ -7113,6 +7113,27 @@ export interface MindooDBAppProposeAppInput {
   label?: string;
 }
 
+/** Which declared databases {@link MindooDBAppSession.requestDatabases} asks for. */
+export interface MindooDBAppRequestDatabasesInput {
+  /** Logical database ids from the app's definition; default: every one not mapped yet. */
+  databaseIds?: string[];
+}
+
+/**
+ * What became of {@link MindooDBAppSession.requestDatabases}:
+ * - `granted`: the user agreed; `granted` lists the new databases. Open the app again
+ *   to use them (`relaunch: true`).
+ * - `unchanged`: nothing to ask for, everything is mapped already.
+ * - `declined`: the user said no.
+ * - `unavailable`: an older Haven, or the definition could not be read; `message` says why.
+ */
+export interface MindooDBAppRequestDatabasesResult {
+  status: "granted" | "unchanged" | "declined" | "unavailable";
+  granted: string[];
+  relaunch?: boolean;
+  message?: string;
+}
+
 export type MindooDBAppProposeAppResult =
   | {
       ok: true;
@@ -7305,6 +7326,14 @@ export interface MindooDBAppSession {
    * read — ordinary outcomes, not errors.
    */
   proposeApp(input: MindooDBAppProposeAppInput): Promise<MindooDBAppProposeAppResult>;
+  /**
+   * Asks for databases the app's own `haven-app.json` declares but this installation
+   * does not map yet, e.g. after an update that added one (an update never widens what
+   * the user granted). Haven reads the definition itself, shows the user what the app
+   * would get and maps nothing without their yes. The app sees new databases only after
+   * it is opened again (`relaunch`).
+   */
+  requestDatabases(input?: MindooDBAppRequestDatabasesInput): Promise<MindooDBAppRequestDatabasesResult>;
   menus: MindooDBAppMenuApi;
   /** Components (embeddable editors) that installed apps offer. */
   components: MindooDBAppComponentsApi;

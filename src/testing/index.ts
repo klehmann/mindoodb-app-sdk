@@ -147,6 +147,8 @@ import type {
   MindooDBAppFloatingInput,
   MindooDBAppProposeAppInput,
   MindooDBAppProposeAppResult,
+  MindooDBAppRequestDatabasesInput,
+  MindooDBAppRequestDatabasesResult,
   MindooDBAppBooleanExpression,
   MindooDBAppExpression,
   MindooDBAppQueryInclude,
@@ -4654,6 +4656,7 @@ type MockSessionState = {
   getEventGateway: () => MindooDBAppEventGateway | null;
   getDevice: () => MindooDBAppDeviceInfo;
   proposedApps: MindooDBAppProposeAppInput[];
+  requestedDatabases: MindooDBAppRequestDatabasesInput[];
   openedHavenViews: MindooDBAppHavenView[];
   createViewNavigator: (
     input: MindooDBAppCreateViewNavigatorInput,
@@ -4881,6 +4884,7 @@ function createMockSessionState(
   let databaseInfos: MindooDBAppDatabaseInfo[] = [];
   const openSealedChannels = new Map<string, string>();
   const proposedApps: MindooDBAppProposeAppInput[] = [];
+  const requestedDatabases: MindooDBAppRequestDatabasesInput[] = [];
   const openedHavenViews: MindooDBAppHavenView[] = [];
   const appStorage = new Map<string, string>(Object.entries(options.storage ?? {}));
 
@@ -5271,6 +5275,11 @@ function createMockSessionState(
     },
     async openHavenView(view) {
       openedHavenViews.push(view);
+    },
+    async requestDatabases(input) {
+      requestedDatabases.push({ ...(input?.databaseIds ? { databaseIds: [...input.databaseIds] } : {}) });
+      // Declining by default, like proposeApp: a human has to approve.
+      return options.requestDatabases?.(input ?? {}) ?? { status: "declined", granted: [] };
     },
     async proposeApp(input) {
       proposedApps.push({ ...input });
@@ -5781,6 +5790,7 @@ function createMockSessionState(
       return { ...mockDevice };
     },
     proposedApps,
+    requestedDatabases,
     openedHavenViews,
     createViewNavigator: session.createViewNavigator,
     queryAcross: session.queryAcross,
@@ -6099,6 +6109,8 @@ export interface CreateMockMindooDBAppSessionOptions {
    * real host's consent dialog. Omitted means declined.
    */
   proposeApp?: (input: MindooDBAppProposeAppInput) => MindooDBAppProposeAppResult;
+  /** What `session.requestDatabases` answers; declined by default. */
+  requestDatabases?: (input: MindooDBAppRequestDatabasesInput) => MindooDBAppRequestDatabasesResult;
   /** Initial contents of `session.storage`. */
   storage?: Record<string, string>;
   /**
@@ -6224,6 +6236,8 @@ export interface MockMindooDBAppSessionController {
   getLicensedProducts(): string[];
   /** Every `proposeApp` call the app under test made, in order. */
   proposedApps: MindooDBAppProposeAppInput[];
+  /** Every `requestDatabases` call the app under test made, in order. */
+  requestedDatabases: MindooDBAppRequestDatabasesInput[];
   /** Every `openHavenView` call the app under test made, in order. */
   openedHavenViews: MindooDBAppHavenView[];
   listDatabases(): MindooDBAppDatabaseInfo[];
@@ -6557,6 +6571,7 @@ export function createMockMindooDBAppSession(
     setLaunchContext: state.setLaunchContext,
     getLicensedProducts: state.getLicensedProducts,
     proposedApps: state.proposedApps,
+    requestedDatabases: state.requestedDatabases,
     openedHavenViews: state.openedHavenViews,
     listDatabases: state.listDatabaseInfos,
     setDatabases: state.setDatabases,
@@ -6682,6 +6697,8 @@ export interface FakeBridgeHostController {
   readonly requests: ReadonlyArray<MindooDBAppBridgeRpcRequest>;
   /** Every `apps.propose` call the app under test made, in order. */
   readonly proposedApps: ReadonlyArray<MindooDBAppProposeAppInput>;
+  /** Every `session.requestDatabases` call the app under test made, in order. */
+  readonly requestedDatabases: ReadonlyArray<MindooDBAppRequestDatabasesInput>;
   /** Every `session.openHavenView` call the app under test made, in order. */
   readonly openedHavenViews: ReadonlyArray<MindooDBAppHavenView>;
   install(): void;
@@ -7414,6 +7431,8 @@ export function createFakeBridgeHost(
       case "sealedChannel.close":
         await state.session.closeSealedChannel(String(params.channelId));
         return { ok: true };
+      case "databases.requestDeclared":
+        return await state.session.requestDatabases(params as unknown as MindooDBAppRequestDatabasesInput);
       case "apps.propose":
         return await state.session.proposeApp(params as unknown as MindooDBAppProposeAppInput);
       case "localFiles.state":
@@ -8573,6 +8592,9 @@ export function createFakeBridgeHost(
     },
     get proposedApps() {
       return state.proposedApps;
+    },
+    get requestedDatabases() {
+      return state.requestedDatabases;
     },
     get openedHavenViews() {
       return state.openedHavenViews;

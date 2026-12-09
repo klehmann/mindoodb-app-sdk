@@ -135,6 +135,8 @@ import type {
   MindooDBAppMenuApi,
   MindooDBAppProposeAppInput,
   MindooDBAppProposeAppResult,
+  MindooDBAppRequestDatabasesInput,
+  MindooDBAppRequestDatabasesResult,
   MindooDBAppQueryResult,
   MindooDBAppReadableAttachmentStream,
   MindooDBAppSealedChannelOpenInput,
@@ -2468,6 +2470,20 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
    */
   async proposeApp(input: MindooDBAppProposeAppInput): Promise<MindooDBAppProposeAppResult> {
     return await this.rpc.call<MindooDBAppProposeAppResult>("apps.propose", input);
+  }
+
+  async requestDatabases(input?: MindooDBAppRequestDatabasesInput): Promise<MindooDBAppRequestDatabasesResult> {
+    try {
+      return await this.rpc.call<MindooDBAppRequestDatabasesResult>("databases.requestDeclared", {
+        ...(input?.databaseIds?.length ? { databaseIds: input.databaseIds.map(String) } : {}),
+      });
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === "method-not-found" || code === "unsupported") {
+        return { status: "unavailable", granted: [], message: "This Haven cannot grant further databases from the app yet." };
+      }
+      throw error;
+    }
   }
 
   /** Lists the databases that the host has made available for this app session. */
