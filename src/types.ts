@@ -6997,6 +6997,31 @@ export interface MindooDBAppMediaGateway {
   source: "tenant" | "host";
 }
 
+/**
+ * The tenant's event and booking gateway, see
+ * {@link MindooDBAppSession.getEventGateway}.
+ */
+export interface MindooDBAppEventGateway {
+  /** Origin of the gateway, e.g. `https://eventgw1.example.com`. */
+  gatewayUrl: string;
+  /**
+   * Address of the tenant's Mindoo Events website, for "Open", "Copy link"
+   * and QR codes, e.g. `https://e-acme.eventgw1.example.com` or an own domain
+   * the admin set. `null` when it is not known (a gateway without fixed site
+   * names, and no address in the tenant policy).
+   */
+  eventsUrl: string | null;
+  /** Address of the tenant's Mindoo Booking website, like {@link eventsUrl}. */
+  bookingUrl: string | null;
+  /**
+   * The host the fixed site names live under on a shared gateway
+   * (`e-<tenantId>.<siteBaseHost>`), when the host knows it.
+   */
+  siteBaseHost?: string;
+  /** The tenant the app runs in. */
+  tenantId: string;
+}
+
 /** One request over an open sealed channel. */
 export interface MindooDBAppSealedChannelRequestInput {
   channelId: string;
@@ -7143,6 +7168,18 @@ export interface MindooDBAppSession {
    * its network allowlist.
    */
   getMediaGateway(): Promise<MindooDBAppMediaGateway | null>;
+  /**
+   * The event and booking gateway of the tenant this app runs in (Mindoo
+   * Events, Mindoo Booking), or `null` when the tenant names none (and on
+   * hosts that predate the method).
+   *
+   * `eventsUrl` and `bookingUrl` are the addresses to show for "Open", "Copy
+   * link" and QR codes: what the tenant's admin set in the tenant policy (an
+   * own domain behind a reverse proxy, or the fixed name), else the fixed
+   * name the host computed from the gateway's base host and the tenant id
+   * ({@link eventSiteOrigin}).
+   */
+  getEventGateway(): Promise<MindooDBAppEventGateway | null>;
   /**
    * This Haven installation, as seen by this app. `null` on hosts that do
    * not provide it.

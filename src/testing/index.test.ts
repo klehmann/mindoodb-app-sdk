@@ -2,6 +2,7 @@ import * as Automerge from "@automerge/automerge";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createMindooDBAppBridge } from "../client/createMindooDBAppBridge";
+import { eventSiteOrigin } from "../eventGateway";
 import { createMindooDBRichTextHandle } from "../richTextHandle";
 import { createMindooDBTextBuffer } from "../textBuffer";
 import {
@@ -81,6 +82,28 @@ describe("mindoodb-app-sdk/testing", () => {
     unsubscribe();
     mock.emitLocaleChange("de");
     expect(localeChanges).toEqual(["en", "fr"]);
+  });
+
+  it("answers getEventGateway with the configured gateway, and null without one", async () => {
+    const gateway = {
+      gatewayUrl: "https://eventgw1.example.com",
+      eventsUrl: eventSiteOrigin("events", "acme", "eventgw1.example.com"),
+      bookingUrl: "https://booking.acme.org",
+      siteBaseHost: "eventgw1.example.com",
+      tenantId: "acme",
+    };
+    const mock = createFakeBridgeHost({ eventGateway: gateway });
+    mock.install();
+    const session = await createMindooDBAppBridge().connect();
+    await expect(session.getEventGateway()).resolves.toEqual({ ...gateway, eventsUrl: "https://e-acme.eventgw1.example.com" });
+    expect(mock.requests.some((request) => request.method === "session.getEventGateway")).toBe(true);
+    mock.dispose();
+
+    const none = createFakeBridgeHost();
+    none.install();
+    const bare = await createMindooDBAppBridge().connect();
+    await expect(bare.getEventGateway()).resolves.toBeNull();
+    none.dispose();
   });
 
   it("answers getMediaGateway with the configured gateway, and null without one", async () => {
