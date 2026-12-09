@@ -98,6 +98,7 @@ export type {
   MindooDBAppFilesPermission,
 } from "./appDefinition";
 export { canPreviewAttachment } from "./attachmentPreview";
+export { eventSiteHostLabel, eventSiteOrigin, parseEventSiteUrl, type MindooDBAppEventSiteApp } from "./eventGateway";
 export { applyHostProfileColors, hostProfileId } from "./hostProfile";
 export {
   MINDOO_INK_INLINE_MAX_BYTES,

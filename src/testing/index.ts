@@ -54,6 +54,7 @@ import type {
   MindooDBAppJmapSession,
   MindooDBAppDeviceInfo,
   MindooDBAppMediaGateway,
+  MindooDBAppEventGateway,
   MindooDBAppHavenView,
   MindooDBAppLocalFileInfo,
   MindooDBAppLocalFileReader,
@@ -4650,6 +4651,7 @@ type MockSessionState = {
   ) => Promise<MindooDBAppDocument>;
   getLicensedProducts: () => string[];
   getMediaGateway: () => MindooDBAppMediaGateway | null;
+  getEventGateway: () => MindooDBAppEventGateway | null;
   getDevice: () => MindooDBAppDeviceInfo;
   proposedApps: MindooDBAppProposeAppInput[];
   openedHavenViews: MindooDBAppHavenView[];
@@ -4769,6 +4771,7 @@ function createMockSessionState(
   const mockLocalFiles = createMockLocalFiles(options.localFiles);
   const mockInk = createMockInk(options.ink);
   const mockMediaGateway: MindooDBAppMediaGateway | null = options.mediaGateway ?? null;
+  const mockEventGateway: MindooDBAppEventGateway | null = options.eventGateway ?? null;
   const mockDevice: MindooDBAppDeviceInfo = options.device ?? {
     id: "mock-device",
     label: "Test device",
@@ -5259,6 +5262,9 @@ function createMockSessionState(
     },
     async getMediaGateway() {
       return mockMediaGateway ? { ...mockMediaGateway, mediaUrls: [...mockMediaGateway.mediaUrls] } : null;
+    },
+    async getEventGateway() {
+      return mockEventGateway ? { ...mockEventGateway } : null;
     },
     async getDevice() {
       return { ...mockDevice };
@@ -5768,6 +5774,9 @@ function createMockSessionState(
     getMediaGateway() {
       return mockMediaGateway ? { ...mockMediaGateway, mediaUrls: [...mockMediaGateway.mediaUrls] } : null;
     },
+    getEventGateway() {
+      return mockEventGateway ? { ...mockEventGateway } : null;
+    },
     getDevice() {
       return { ...mockDevice };
     },
@@ -6153,6 +6162,11 @@ export interface CreateMockMindooDBAppSessionOptions {
   device?: MindooDBAppDeviceInfo;
   /** What `session.getMediaGateway` returns; none by default. */
   mediaGateway?: MindooDBAppMediaGateway | null;
+  /**
+   * What `session.getEventGateway` returns; none by default. Build the
+   * addresses with `eventSiteOrigin` to play a shared gateway.
+   */
+  eventGateway?: MindooDBAppEventGateway | null;
   /**
    * Mail accounts the user has connected in Haven, for `session.accounts`. None are
    * granted at the start; `accounts.request` grants them (see `accountRequest`).
@@ -7124,6 +7138,8 @@ export function createFakeBridgeHost(
         return { ok: true };
       case "session.getMediaGateway":
         return state.getMediaGateway();
+      case "session.getEventGateway":
+        return state.getEventGateway();
       case "session.getDevice":
         return state.getDevice();
       case "session.listDatabases":

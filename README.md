@@ -1479,6 +1479,22 @@ if (gateway) {
 - The host lets the app reach the origins in `mediaUrls`, so they do not belong in the app's `networkAllowlist`. The app still needs `allowWebRtc`, and `allowMicrophone` / `allowCamera` for what it captures.
 - The sealed channel needs the `sealedchannel` capability as usual.
 
+### Event and booking gateway
+
+A tenant's admin can name an event and booking gateway in Haven (Settings → Event and booking gateway): the service that serves the tenant's Mindoo Events and Mindoo Booking websites, takes registrations and bookings, and sends their mail. Apps ask the host for the addresses to show instead of keeping their own "website address" setting:
+
+```ts
+const gateway = await session.getEventGateway();
+if (gateway?.eventsUrl) {
+  // "Open", "Copy link", QR code; per event: new URL(`/events/${slug}`, gateway.eventsUrl)
+}
+```
+
+- `null` means the tenant names no gateway, or the host predates the method.
+- `eventsUrl` / `bookingUrl` are what the admin set in the tenant policy (an own domain behind a reverse proxy, or the fixed name), else the fixed name the host computed. A shared gateway gives every tenant `e-<tenantId>.<siteBaseHost>` (Events) and `b-<tenantId>.<siteBaseHost>` (Booking). Either is `null` when no address is known.
+- The fixed names are computed with pure helpers, shared with the gateway: `eventSiteHostLabel(app, tenantId)` gives the DNS label (`e-acme`; a tenant id with `_`, more than 61 characters or a trailing `-` becomes `e-t<12 hex digits of sha256(tenantId)>`), `eventSiteOrigin(app, tenantId, siteBaseHost)` the origin (`https`, `http` on loopback names such as `localhost:4780`), and `parseEventSiteUrl(value)` checks an own address (an `https` origin without path).
+- In tests, `createFakeBridgeHost({ eventGateway })` and the mock session answer with the configured value.
+
 ### Mail accounts
 
 Users connect their mail, calendar and contacts accounts once, in Haven's settings: Microsoft 365 / Outlook.com, any JMAP server (Fastmail, Stalwart, a MindooMail bridge), a CalDAV/CardDAV server (Nextcloud, GMX, iCloud), or HCL Domino through the Domino REST API. Haven keeps the credentials and signs in itself. Your app never sees a password or token; it asks for access, gets account ids, and speaks [JMAP](https://jmap.io) to Haven. Haven translates to Microsoft Graph or the Domino REST API where needed.
@@ -3448,6 +3464,7 @@ Connect options: `launchId?`, `targetOrigin?`, `connectTimeoutMs?`.
 | `sealedChannelRequest(input)`         | `Promise<T>`                         |
 | `closeSealedChannel(channelId)`       | `Promise<void>`                      |
 | `getMediaGateway()`                   | `Promise<MindooDBAppMediaGateway \| null>` — the tenant's media gateway for calls |
+| `getEventGateway()`                   | `Promise<MindooDBAppEventGateway \| null>` — the tenant's event and booking gateway and its website addresses |
 | `getDevice()`                         | `Promise<MindooDBAppDeviceInfo \| null>` |
 | `accounts.list()`                     | `Promise<MindooDBAppAccountSummary[]>` |
 | `accounts.request(input)`             | `Promise<MindooDBAppAccountRequestResult>` |

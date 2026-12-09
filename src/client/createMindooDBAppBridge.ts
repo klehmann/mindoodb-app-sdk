@@ -164,6 +164,7 @@ import type {
   MindooDBAppNotifyResult,
   MindooDBAppDeviceInfo,
   MindooDBAppMediaGateway,
+  MindooDBAppEventGateway,
   MindooDBAppHavenView,
   MindooDBAppFilingApi,
   MindooDBAppActivityApi,
@@ -2428,6 +2429,19 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
       return (await this.rpc.call<MindooDBAppMediaGateway | null>("session.getMediaGateway", {})) ?? null;
     } catch (error) {
       // An older host does not know the method: it has no gateway to offer.
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === "method-not-found" || code === "unsupported") {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async getEventGateway(): Promise<MindooDBAppEventGateway | null> {
+    try {
+      return (await this.rpc.call<MindooDBAppEventGateway | null>("session.getEventGateway", {})) ?? null;
+    } catch (error) {
+      // An older host does not know the method: it names no gateway.
       const code = (error as { code?: unknown } | null)?.code;
       if (code === "method-not-found" || code === "unsupported") {
         return null;
