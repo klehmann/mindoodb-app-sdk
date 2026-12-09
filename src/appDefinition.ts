@@ -138,9 +138,9 @@ export function resolveMindooDBAppFamilyDatabaseId(pattern: string, memberId: st
   return pattern.split(MINDOODB_APP_FAMILY_MEMBER_PLACEHOLDER).join(memberId);
 }
 
-/** A website key the app declares, see {@link MindooDBAppDefinition.keys}. */
+/** A gateway key the app declares, see {@link MindooDBAppDefinition.keys}. */
 export interface MindooDBAppDefinitionKey {
-  /** `cmsweb_` followed by 1-48 lowercase letters, digits or `_`. */
+  /** `bkgw_` or `evgw_` followed by 1-48 lowercase letters, digits or `_`. */
   keyId: string;
 }
 
@@ -207,10 +207,10 @@ export interface MindooDBAppDefinition {
    */
   agentToolPrefix?: string;
   /**
-   * Website keys the app writes with (Mindoo Booking `cmsweb_booking`, Mindoo Events
-   * `cmsweb_events`), only `cmsweb_…`. An app cannot create a named key itself; Haven
-   * creates it for the user when the app starts, but only when nobody in the tenant has a
-   * key with that id yet, and otherwise asks the user to get it from the admin.
+   * Gateway keys the app writes with (Mindoo Booking `bkgw_booking`, Mindoo Events
+   * `evgw_events`), only `bkgw_…` and `evgw_…`. An app cannot create a named key itself;
+   * Haven creates it for the user when the app starts, but only when nobody in the tenant
+   * has a key with that id yet, and otherwise asks the user to get it from the admin.
    */
   keys?: MindooDBAppDefinitionKey[];
   /** Permissions that apply to the app itself rather than to one database. */
@@ -2009,8 +2009,8 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
       keys = [];
       for (const [index, entry] of raw.keys.entries()) {
         const keyId = entry && typeof entry === "object" ? (entry as { keyId?: unknown }).keyId : undefined;
-        if (typeof keyId !== "string" || !/^cmsweb_[a-z0-9_]{1,48}$/.test(keyId)) {
-          errors.push(`App definition keys #${index} must have a keyId "cmsweb_" followed by 1-48 lowercase letters, digits or "_", received ${JSON.stringify(keyId)}.`);
+        if (typeof keyId !== "string" || !/^(?:bkgw|evgw)_[a-z0-9_]{1,48}$/.test(keyId)) {
+          errors.push(`App definition keys #${index} must have a keyId "bkgw_" or "evgw_" followed by 1-48 lowercase letters, digits or "_", received ${JSON.stringify(keyId)}.`);
         } else if (keys.some((key) => key.keyId === keyId)) {
           errors.push(`App definition keys lists "${keyId}" more than once.`);
         } else {

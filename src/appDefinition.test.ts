@@ -125,10 +125,13 @@ describe("validateMindooDBAppDefinition", () => {
     }
   });
 
-  it("keeps declared website keys and rejects any other key", () => {
-    expect(validateMindooDBAppDefinition(baseDefinition({ keys: [{ keyId: "cmsweb_booking" }] })).definition?.keys).toEqual([{ keyId: "cmsweb_booking" }]);
+  it("keeps declared gateway keys and rejects any other key", () => {
+    expect(validateMindooDBAppDefinition(baseDefinition({ keys: [{ keyId: "bkgw_booking" }, { keyId: "evgw_events" }] })).definition?.keys).toEqual([
+      { keyId: "bkgw_booking" },
+      { keyId: "evgw_events" },
+    ]);
     expect(validateMindooDBAppDefinition(baseDefinition({})).definition?.keys).toBeUndefined();
-    for (const keys of [[{ keyId: "default" }], [{ keyId: "bkgw_booking" }], [{ keyId: "cmsweb_x" }, { keyId: "cmsweb_x" }], "cmsweb_booking"]) {
+    for (const keys of [[{ keyId: "default" }], [{ keyId: "cmsweb_booking" }], [{ keyId: "bkgw_x" }, { keyId: "bkgw_x" }], "bkgw_booking"]) {
       expect(validateMindooDBAppDefinition(baseDefinition({ keys })).errors).toHaveLength(1);
     }
   });
