@@ -138,6 +138,12 @@ export function resolveMindooDBAppFamilyDatabaseId(pattern: string, memberId: st
   return pattern.split(MINDOODB_APP_FAMILY_MEMBER_PLACEHOLDER).join(memberId);
 }
 
+/** A website key the app declares, see {@link MindooDBAppDefinition.keys}. */
+export interface MindooDBAppDefinitionKey {
+  /** `cmsweb_` followed by 1-48 lowercase letters, digits or `_`. */
+  keyId: string;
+}
+
 export interface MindooDBAppDefinition {
   format: typeof MINDOODB_APP_DEFINITION_FORMAT;
   formatVersion: number;
@@ -200,6 +206,13 @@ export interface MindooDBAppDefinition {
    * `haven` is reserved. Without it Haven derives a prefix from the app id or label.
    */
   agentToolPrefix?: string;
+  /**
+   * Website keys the app writes with (Mindoo Booking `cmsweb_booking`, Mindoo Events
+   * `cmsweb_events`), only `cmsweb_…`. An app cannot create a named key itself; Haven
+   * creates it for the user when the app starts, but only when nobody in the tenant has a
+   * key with that id yet, and otherwise asks the user to get it from the admin.
+   */
+  keys?: MindooDBAppDefinitionKey[];
   /** Permissions that apply to the app itself rather than to one database. */
   permissions?: MindooDBAppDefinitionRegistrationPermission[];
   /** Static launch parameters the app expects in its launch context. */
@@ -1988,6 +2001,25 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
   const activity = readMindooDBAppActivitySpec(raw.activity, errors);
   const guest = readGuest(raw.guest, databases, errors);
   const agentToolPrefix = readOptionalString(raw, "agentToolPrefix", errors);
+  let keys: MindooDBAppDefinitionKey[] | undefined;
+  if (raw.keys !== undefined) {
+    if (!Array.isArray(raw.keys)) {
+      errors.push("App definition keys must be an array.");
+    } else {
+      keys = [];
+      for (const [index, entry] of raw.keys.entries()) {
+        const keyId = entry && typeof entry === "object" ? (entry as { keyId?: unknown }).keyId : undefined;
+        if (typeof keyId !== "string" || !/^cmsweb_[a-z0-9_]{1,48}$/.test(keyId)) {
+          errors.push(`App definition keys #${index} must have a keyId "cmsweb_" followed by 1-48 lowercase letters, digits or "_", received ${JSON.stringify(keyId)}.`);
+        } else if (keys.some((key) => key.keyId === keyId)) {
+          errors.push(`App definition keys lists "${keyId}" more than once.`);
+        } else {
+          keys.push({ keyId });
+        }
+      }
+      if (keys.length > 4) errors.push("App definition keys must not have more than 4 entries.");
+    }
+  }
   if (
     agentToolPrefix !== undefined
     && (!/^[a-z][a-z0-9_]{0,15}$/.test(agentToolPrefix) || agentToolPrefix.endsWith("_") || /^haven(?:_|$)/.test(agentToolPrefix))
@@ -2034,6 +2066,7 @@ export function validateMindooDBAppDefinition(raw: unknown): MindooDBAppDefiniti
       allowWorkers,
       allowFiles,
       agentToolPrefix,
+      ...(keys?.length ? { keys } : {}),
       permissions,
       launchParameters,
       defaultLaunchDatabaseId,

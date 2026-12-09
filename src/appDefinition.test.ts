@@ -125,6 +125,14 @@ describe("validateMindooDBAppDefinition", () => {
     }
   });
 
+  it("keeps declared website keys and rejects any other key", () => {
+    expect(validateMindooDBAppDefinition(baseDefinition({ keys: [{ keyId: "cmsweb_booking" }] })).definition?.keys).toEqual([{ keyId: "cmsweb_booking" }]);
+    expect(validateMindooDBAppDefinition(baseDefinition({})).definition?.keys).toBeUndefined();
+    for (const keys of [[{ keyId: "default" }], [{ keyId: "bkgw_booking" }], [{ keyId: "cmsweb_x" }, { keyId: "cmsweb_x" }], "cmsweb_booking"]) {
+      expect(validateMindooDBAppDefinition(baseDefinition({ keys })).errors).toHaveLength(1);
+    }
+  });
+
   it("keeps the device feature flags, motion sensors included", () => {
     const result = validateMindooDBAppDefinition(
       baseDefinition({ allowCamera: true, allowMicrophone: true, allowMotion: true, allowLocalFonts: true }),
