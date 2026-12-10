@@ -7061,6 +7061,14 @@ export interface MindooDBAppEventGateway {
    * (`e-<tenantId>.<siteBaseHost>`), when the host knows it.
    */
   siteBaseHost?: string;
+  /**
+   * The gateway's MindooDB user in the tenant directory, as a canonical name
+   * (`CN=events-gateway/O=acme`), when the host knows it. Pass it as is to
+   * `documents.addRecipients` (e.g. to put the gateway into a website's key
+   * group so it can read and publish the site). Absent on hosts that do not
+   * tell it, and when the gateway has not joined the tenant yet.
+   */
+  gatewayUsername?: string;
   /** The tenant the app runs in. */
   tenantId: string;
 }
@@ -7221,6 +7229,10 @@ export interface MindooDBAppSession {
    * own domain behind a reverse proxy, or the fixed name), else the fixed
    * name the host computed from the gateway's base host and the tenant id
    * ({@link eventSiteOrigin}).
+   *
+   * `gatewayUsername` names the gateway's member in the tenant directory
+   * (canonical, `CN=…/O=…`), for granting it access to a sealed group with
+   * `documents.addRecipients`.
    */
   getEventGateway(): Promise<MindooDBAppEventGateway | null>;
   /**

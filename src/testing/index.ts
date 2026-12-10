@@ -6164,7 +6164,9 @@ export interface CreateMockMindooDBAppSessionOptions {
   mediaGateway?: MindooDBAppMediaGateway | null;
   /**
    * What `session.getEventGateway` returns; none by default. Build the
-   * addresses with `eventSiteOrigin` to play a shared gateway.
+   * addresses with `eventSiteOrigin` to play a shared gateway; set
+   * `gatewayUsername` (canonical, `CN=events-gateway/O=acme`) to play a host
+   * that names the gateway's directory user.
    */
   eventGateway?: MindooDBAppEventGateway | null;
   /**
