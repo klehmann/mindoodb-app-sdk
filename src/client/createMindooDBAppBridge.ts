@@ -135,6 +135,8 @@ import type {
   MindooDBAppMenuApi,
   MindooDBAppProposeAppInput,
   MindooDBAppProposeAppResult,
+  MindooDBAppOpenSettingsInput,
+  MindooDBAppOpenSettingsResult,
   MindooDBAppRequestDatabasesInput,
   MindooDBAppRequestDatabasesResult,
   MindooDBAppQueryResult,
@@ -2481,6 +2483,21 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
       const code = (error as { code?: unknown } | null)?.code;
       if (code === "method-not-found" || code === "unsupported") {
         return { status: "unavailable", granted: [], message: "This Haven cannot grant further databases from the app yet." };
+      }
+      throw error;
+    }
+  }
+
+  async openSettings(input: MindooDBAppOpenSettingsInput): Promise<MindooDBAppOpenSettingsResult> {
+    try {
+      return await this.rpc.call<MindooDBAppOpenSettingsResult>("settings.open", {
+        target: input.target,
+        ...(input.keyId ? { keyId: String(input.keyId) } : {}),
+      });
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code === "method-not-found" || code === "unsupported") {
+        return { status: "unavailable", message: "This Haven cannot open its settings from an app yet." };
       }
       throw error;
     }

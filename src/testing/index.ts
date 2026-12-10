@@ -149,6 +149,8 @@ import type {
   MindooDBAppProposeAppResult,
   MindooDBAppRequestDatabasesInput,
   MindooDBAppRequestDatabasesResult,
+  MindooDBAppOpenSettingsInput,
+  MindooDBAppOpenSettingsResult,
   MindooDBAppBooleanExpression,
   MindooDBAppExpression,
   MindooDBAppQueryInclude,
@@ -4657,6 +4659,7 @@ type MockSessionState = {
   getDevice: () => MindooDBAppDeviceInfo;
   proposedApps: MindooDBAppProposeAppInput[];
   requestedDatabases: MindooDBAppRequestDatabasesInput[];
+  openedSettings: MindooDBAppOpenSettingsInput[];
   openedHavenViews: MindooDBAppHavenView[];
   createViewNavigator: (
     input: MindooDBAppCreateViewNavigatorInput,
@@ -4885,6 +4888,7 @@ function createMockSessionState(
   const openSealedChannels = new Map<string, string>();
   const proposedApps: MindooDBAppProposeAppInput[] = [];
   const requestedDatabases: MindooDBAppRequestDatabasesInput[] = [];
+  const openedSettings: MindooDBAppOpenSettingsInput[] = [];
   const openedHavenViews: MindooDBAppHavenView[] = [];
   const appStorage = new Map<string, string>(Object.entries(options.storage ?? {}));
 
@@ -5275,6 +5279,11 @@ function createMockSessionState(
     },
     async openHavenView(view) {
       openedHavenViews.push(view);
+    },
+    async openSettings(input) {
+      openedSettings.push({ target: input.target, ...(input.keyId ? { keyId: input.keyId } : {}) });
+      // Opened by default: the host only shows a page, the user changes things there.
+      return options.openSettings?.(input) ?? { status: "opened" };
     },
     async requestDatabases(input) {
       requestedDatabases.push({ ...(input?.databaseIds ? { databaseIds: [...input.databaseIds] } : {}) });
@@ -5791,6 +5800,7 @@ function createMockSessionState(
     },
     proposedApps,
     requestedDatabases,
+    openedSettings,
     openedHavenViews,
     createViewNavigator: session.createViewNavigator,
     queryAcross: session.queryAcross,
@@ -6109,6 +6119,8 @@ export interface CreateMockMindooDBAppSessionOptions {
    * real host's consent dialog. Omitted means declined.
    */
   proposeApp?: (input: MindooDBAppProposeAppInput) => MindooDBAppProposeAppResult;
+  /** What `session.openSettings` answers; `opened` by default. */
+  openSettings?: (input: MindooDBAppOpenSettingsInput) => MindooDBAppOpenSettingsResult;
   /** What `session.requestDatabases` answers; declined by default. */
   requestDatabases?: (input: MindooDBAppRequestDatabasesInput) => MindooDBAppRequestDatabasesResult;
   /** Initial contents of `session.storage`. */
@@ -6240,6 +6252,8 @@ export interface MockMindooDBAppSessionController {
   proposedApps: MindooDBAppProposeAppInput[];
   /** Every `requestDatabases` call the app under test made, in order. */
   requestedDatabases: MindooDBAppRequestDatabasesInput[];
+  /** Every `openSettings` call the app under test made, in order. */
+  openedSettings: MindooDBAppOpenSettingsInput[];
   /** Every `openHavenView` call the app under test made, in order. */
   openedHavenViews: MindooDBAppHavenView[];
   listDatabases(): MindooDBAppDatabaseInfo[];
@@ -6574,6 +6588,7 @@ export function createMockMindooDBAppSession(
     getLicensedProducts: state.getLicensedProducts,
     proposedApps: state.proposedApps,
     requestedDatabases: state.requestedDatabases,
+    openedSettings: state.openedSettings,
     openedHavenViews: state.openedHavenViews,
     listDatabases: state.listDatabaseInfos,
     setDatabases: state.setDatabases,
@@ -6701,6 +6716,8 @@ export interface FakeBridgeHostController {
   readonly proposedApps: ReadonlyArray<MindooDBAppProposeAppInput>;
   /** Every `session.requestDatabases` call the app under test made, in order. */
   readonly requestedDatabases: ReadonlyArray<MindooDBAppRequestDatabasesInput>;
+  /** Every `session.openSettings` call the app under test made, in order. */
+  readonly openedSettings: ReadonlyArray<MindooDBAppOpenSettingsInput>;
   /** Every `session.openHavenView` call the app under test made, in order. */
   readonly openedHavenViews: ReadonlyArray<MindooDBAppHavenView>;
   install(): void;
@@ -7433,6 +7450,8 @@ export function createFakeBridgeHost(
       case "sealedChannel.close":
         await state.session.closeSealedChannel(String(params.channelId));
         return { ok: true };
+      case "settings.open":
+        return await state.session.openSettings(params as unknown as MindooDBAppOpenSettingsInput);
       case "databases.requestDeclared":
         return await state.session.requestDatabases(params as unknown as MindooDBAppRequestDatabasesInput);
       case "apps.propose":
@@ -8597,6 +8616,9 @@ export function createFakeBridgeHost(
     },
     get requestedDatabases() {
       return state.requestedDatabases;
+    },
+    get openedSettings() {
+      return state.openedSettings;
     },
     get openedHavenViews() {
       return state.openedHavenViews;

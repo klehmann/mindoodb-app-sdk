@@ -7121,6 +7121,39 @@ export interface MindooDBAppProposeAppInput {
   label?: string;
 }
 
+/**
+ * A place in Haven's tenant settings an app can send the user to with
+ * {@link MindooDBAppSession.openSettings}, for a setup step that happens in Haven:
+ * - `server`: put the tenant on a MindooDB server ("Transfer to a server"); a tenant
+ *   that exists only on this device cannot have an event and booking gateway.
+ * - `eventGateway`: the tenant's event and booking gateway (address, server, keys).
+ * - `eventGatewayMail`: how that gateway sends mail.
+ * - `keyDistribution`: the distribution of one named key (`keyId`), to add colleagues.
+ */
+export type MindooDBAppSettingsTarget = "server" | "eventGateway" | "eventGatewayMail" | "keyDistribution";
+
+export interface MindooDBAppOpenSettingsInput {
+  target: MindooDBAppSettingsTarget;
+  /**
+   * For `keyDistribution`: the key, e.g. `evgw_events`, `bkgw_booking` or a website key
+   * `cmsweb_<database>` (other key ids are refused).
+   */
+  keyId?: string;
+}
+
+/**
+ * What became of {@link MindooDBAppSession.openSettings}:
+ * - `opened`: the page shows, for an admin with the dialog open.
+ * - `notAdmin`: the user is no admin of the tenant; Haven shows the tenant's overview.
+ *   `admin` names the tenant admin when Haven knows it, for "ask … to do this".
+ * - `unavailable`: an older Haven, a build that hides the page, or no tenant.
+ */
+export interface MindooDBAppOpenSettingsResult {
+  status: "opened" | "notAdmin" | "unavailable";
+  admin?: string;
+  message?: string;
+}
+
 /** Which declared databases {@link MindooDBAppSession.requestDatabases} asks for. */
 export interface MindooDBAppRequestDatabasesInput {
   /** Logical database ids from the app's definition; default: every one not mapped yet. */
@@ -7346,6 +7379,14 @@ export interface MindooDBAppSession {
    * it is opened again (`relaunch`).
    */
   requestDatabases(input?: MindooDBAppRequestDatabasesInput): Promise<MindooDBAppRequestDatabasesResult>;
+  /**
+   * Sends the user to the place in Haven's tenant settings where a setup step happens
+   * (e.g. a Mindoo Events checklist: put the tenant on a server, connect the event
+   * gateway, add colleagues to the key distribution). For an admin Haven opens the
+   * dialog; every change is still made and confirmed there by the user, nothing is
+   * changed by this call. A member gets the tenant's overview and `notAdmin`.
+   */
+  openSettings(input: MindooDBAppOpenSettingsInput): Promise<MindooDBAppOpenSettingsResult>;
   menus: MindooDBAppMenuApi;
   /** Components (embeddable editors) that installed apps offer. */
   components: MindooDBAppComponentsApi;
