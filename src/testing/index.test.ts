@@ -195,6 +195,22 @@ describe("mindoodb-app-sdk/testing", () => {
     mock.dispose();
   });
 
+  it("opens Haven's settings: opened by default, else what the test says", async () => {
+    const mock = createFakeBridgeHost();
+    mock.install();
+    const session = await createMindooDBAppBridge().connect();
+    await expect(session.openSettings({ target: "eventGateway" })).resolves.toEqual({ status: "opened" });
+    await expect(session.openSettings({ target: "keyDistribution", keyId: "evgw_events" })).resolves.toEqual({ status: "opened" });
+    expect(mock.openedSettings).toEqual([{ target: "eventGateway" }, { target: "keyDistribution", keyId: "evgw_events" }]);
+    mock.dispose();
+
+    const member = createFakeBridgeHost({ openSettings: () => ({ status: "notAdmin", admin: "cn=Administrator/o=Acme" }) });
+    member.install();
+    const again = await createMindooDBAppBridge().connect();
+    await expect(again.openSettings({ target: "server" })).resolves.toEqual({ status: "notAdmin", admin: "cn=Administrator/o=Acme" });
+    member.dispose();
+  });
+
   it("asks for declared databases: declined by default, else what the test says", async () => {
     const mock = createFakeBridgeHost();
     mock.install();
