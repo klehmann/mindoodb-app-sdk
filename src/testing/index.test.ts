@@ -195,6 +195,26 @@ describe("mindoodb-app-sdk/testing", () => {
     mock.dispose();
   });
 
+  it("tells the status of a declared key and sets it up only where the test says", async () => {
+    const mock = createFakeBridgeHost();
+    mock.install();
+    const session = await createMindooDBAppBridge().connect();
+    await expect(session.keys.status("evgw_events")).resolves.toEqual({ status: "held", shared: true });
+    await expect(session.keys.create("evgw_events")).resolves.toEqual({ status: "held", shared: true, done: false });
+    expect(mock.keyCalls).toEqual([{ method: "status", keyId: "evgw_events" }, { method: "create", keyId: "evgw_events" }]);
+    mock.dispose();
+
+    const admin = createFakeBridgeHost({
+      keyStatus: () => ({ status: "createAsAdmin", admin: "CN=Admin/O=Acme" }),
+      createKey: () => ({ status: "held", shared: true, done: true }),
+    });
+    admin.install();
+    const again = await createMindooDBAppBridge().connect();
+    await expect(again.keys.status("bkgw_booking")).resolves.toEqual({ status: "createAsAdmin", admin: "CN=Admin/O=Acme" });
+    await expect(again.keys.create("bkgw_booking")).resolves.toEqual({ status: "held", shared: true, done: true });
+    admin.dispose();
+  });
+
   it("opens Haven's settings: opened by default, else what the test says", async () => {
     const mock = createFakeBridgeHost();
     mock.install();

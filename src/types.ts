@@ -4444,6 +4444,50 @@ export interface MindooDBAppBridgeDragFileResultMessage {
   error?: string;
 }
 
+/**
+ * Where the active user stands with a gateway key the app declares in its
+ * `haven-app.json` (`"keys": [{ "keyId": "evgw_events" }]`, only `evgw_…`/`bkgw_…`):
+ * - `held`: the user has it; `shared` false: the tenant's directory does not distribute
+ *   it yet (only this user has it).
+ * - `askAdmin`: the directory distributes it, but not to this user: ask the admin
+ *   (`admin`) to add them.
+ * - `createAsAdmin`: nobody has it and the user is a tenant admin:
+ *   {@link MindooDBAppKeysApi.create} opens Haven's dialog that creates it together with
+ *   its first key distribution.
+ * - `shareAsAdmin`: the admin has it, but it is not distributed yet: the same dialog
+ *   writes the distribution.
+ * - `blocked`: nobody has it and the user is no admin: only an admin can set it up.
+ * - `unknown`: Haven could not read the directory (or an older Haven); try again later.
+ */
+export type MindooDBAppKeyStatus = "held" | "askAdmin" | "createAsAdmin" | "shareAsAdmin" | "blocked" | "unknown";
+
+export interface MindooDBAppKeyStatusResult {
+  status: MindooDBAppKeyStatus;
+  /** With `held`: whether the tenant's directory distributes the key. */
+  shared?: boolean;
+  /** The tenant admin's user name, for "ask … for the key". */
+  admin?: string;
+}
+
+export interface MindooDBAppKeyCreateResult extends MindooDBAppKeyStatusResult {
+  /** True when the admin confirmed and the key is set up now (status `held`). */
+  done: boolean;
+}
+
+/**
+ * Gateway keys the app declares (`keys` in `haven-app.json`). Haven never creates such a
+ * key on its own: the app shows the status and, for an admin, offers the setup.
+ */
+export interface MindooDBAppKeysApi {
+  status(keyId: string): Promise<MindooDBAppKeyStatusResult>;
+  /**
+   * For `createAsAdmin` or `shareAsAdmin`: opens Haven's dialog where the admin picks the
+   * first recipients (their own user always, colleagues, the event gateway) and confirms
+   * with the admin passphrase. Any other status is answered as is, with `done: false`.
+   */
+  create(keyId: string): Promise<MindooDBAppKeyCreateResult>;
+}
+
 export interface MindooDBAppMenuApi {
   /**
    * Show a host-rendered menu at the given anchor (iframe-relative
@@ -7388,6 +7432,8 @@ export interface MindooDBAppSession {
    */
   openSettings(input: MindooDBAppOpenSettingsInput): Promise<MindooDBAppOpenSettingsResult>;
   menus: MindooDBAppMenuApi;
+  /** Gateway keys the app declares: status and the admin's setup in Haven. */
+  keys: MindooDBAppKeysApi;
   /** Components (embeddable editors) that installed apps offer. */
   components: MindooDBAppComponentsApi;
   /** Show another app's component inside this app. */
