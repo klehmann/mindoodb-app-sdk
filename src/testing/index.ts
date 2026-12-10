@@ -151,6 +151,9 @@ import type {
   MindooDBAppRequestDatabasesResult,
   MindooDBAppOpenSettingsInput,
   MindooDBAppOpenSettingsResult,
+  MindooDBAppKeysApi,
+  MindooDBAppKeyStatusResult,
+  MindooDBAppKeyCreateResult,
   MindooDBAppBooleanExpression,
   MindooDBAppExpression,
   MindooDBAppQueryInclude,
@@ -4660,6 +4663,7 @@ type MockSessionState = {
   proposedApps: MindooDBAppProposeAppInput[];
   requestedDatabases: MindooDBAppRequestDatabasesInput[];
   openedSettings: MindooDBAppOpenSettingsInput[];
+  keyCalls: Array<{ method: "status" | "create"; keyId: string }>;
   openedHavenViews: MindooDBAppHavenView[];
   createViewNavigator: (
     input: MindooDBAppCreateViewNavigatorInput,
@@ -4889,6 +4893,7 @@ function createMockSessionState(
   const proposedApps: MindooDBAppProposeAppInput[] = [];
   const requestedDatabases: MindooDBAppRequestDatabasesInput[] = [];
   const openedSettings: MindooDBAppOpenSettingsInput[] = [];
+  const keyCalls: Array<{ method: "status" | "create"; keyId: string }> = [];
   const openedHavenViews: MindooDBAppHavenView[] = [];
   const appStorage = new Map<string, string>(Object.entries(options.storage ?? {}));
 
@@ -4935,6 +4940,19 @@ function createMockSessionState(
       return () => undefined;
     },
   };
+  const keys: MindooDBAppKeysApi = {
+    async status(keyId) {
+      keyCalls.push({ method: "status", keyId });
+      // Held by default: most tests are not about the key setup.
+      return options.keyStatus?.(keyId) ?? { status: "held", shared: true };
+    },
+    async create(keyId) {
+      keyCalls.push({ method: "create", keyId });
+      const current = options.keyStatus?.(keyId) ?? { status: "held", shared: true };
+      return options.createKey?.(keyId) ?? { ...current, done: false };
+    },
+  };
+
   const menus: MindooDBAppMenuApi = {
     async show(_input: MindooDBAppShowMenuInput) {
       if (activeMenuResolve) {
@@ -5435,6 +5453,7 @@ function createMockSessionState(
       return await api.open(viewId, options);
     },
     menus,
+    keys,
     drag,
     components: embedHost.components,
     embeds: embedHost.embeds,
@@ -5801,6 +5820,7 @@ function createMockSessionState(
     proposedApps,
     requestedDatabases,
     openedSettings,
+    keyCalls,
     openedHavenViews,
     createViewNavigator: session.createViewNavigator,
     queryAcross: session.queryAcross,
@@ -6119,6 +6139,10 @@ export interface CreateMockMindooDBAppSessionOptions {
    * real host's consent dialog. Omitted means declined.
    */
   proposeApp?: (input: MindooDBAppProposeAppInput) => MindooDBAppProposeAppResult;
+  /** What `session.keys.status` answers per key; `held` (shared) by default. */
+  keyStatus?: (keyId: string) => MindooDBAppKeyStatusResult;
+  /** What `session.keys.create` answers; by default the status with `done: false` (nobody confirmed). */
+  createKey?: (keyId: string) => MindooDBAppKeyCreateResult;
   /** What `session.openSettings` answers; `opened` by default. */
   openSettings?: (input: MindooDBAppOpenSettingsInput) => MindooDBAppOpenSettingsResult;
   /** What `session.requestDatabases` answers; declined by default. */
@@ -6254,6 +6278,8 @@ export interface MockMindooDBAppSessionController {
   requestedDatabases: MindooDBAppRequestDatabasesInput[];
   /** Every `openSettings` call the app under test made, in order. */
   openedSettings: MindooDBAppOpenSettingsInput[];
+  /** Every `keys.status` / `keys.create` call the app under test made, in order. */
+  keyCalls: Array<{ method: "status" | "create"; keyId: string }>;
   /** Every `openHavenView` call the app under test made, in order. */
   openedHavenViews: MindooDBAppHavenView[];
   listDatabases(): MindooDBAppDatabaseInfo[];
@@ -6589,6 +6615,7 @@ export function createMockMindooDBAppSession(
     proposedApps: state.proposedApps,
     requestedDatabases: state.requestedDatabases,
     openedSettings: state.openedSettings,
+    keyCalls: state.keyCalls,
     openedHavenViews: state.openedHavenViews,
     listDatabases: state.listDatabaseInfos,
     setDatabases: state.setDatabases,
@@ -6718,6 +6745,8 @@ export interface FakeBridgeHostController {
   readonly requestedDatabases: ReadonlyArray<MindooDBAppRequestDatabasesInput>;
   /** Every `session.openSettings` call the app under test made, in order. */
   readonly openedSettings: ReadonlyArray<MindooDBAppOpenSettingsInput>;
+  /** Every `keys.status` / `keys.create` call the app under test made, in order. */
+  readonly keyCalls: ReadonlyArray<{ method: "status" | "create"; keyId: string }>;
   /** Every `session.openHavenView` call the app under test made, in order. */
   readonly openedHavenViews: ReadonlyArray<MindooDBAppHavenView>;
   install(): void;
@@ -7450,6 +7479,10 @@ export function createFakeBridgeHost(
       case "sealedChannel.close":
         await state.session.closeSealedChannel(String(params.channelId));
         return { ok: true };
+      case "keys.status":
+        return await state.session.keys.status(String(params.keyId));
+      case "keys.create":
+        return await state.session.keys.create(String(params.keyId));
       case "settings.open":
         return await state.session.openSettings(params as unknown as MindooDBAppOpenSettingsInput);
       case "databases.requestDeclared":
@@ -8619,6 +8652,9 @@ export function createFakeBridgeHost(
     },
     get openedSettings() {
       return state.openedSettings;
+    },
+    get keyCalls() {
+      return state.keyCalls;
     },
     get openedHavenViews() {
       return state.openedHavenViews;

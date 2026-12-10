@@ -136,6 +136,9 @@ import type {
   MindooDBAppProposeAppInput,
   MindooDBAppProposeAppResult,
   MindooDBAppOpenSettingsInput,
+  MindooDBAppKeysApi,
+  MindooDBAppKeyStatusResult,
+  MindooDBAppKeyCreateResult,
   MindooDBAppOpenSettingsResult,
   MindooDBAppRequestDatabasesInput,
   MindooDBAppRequestDatabasesResult,
@@ -2213,6 +2216,7 @@ class MindooDBAppDragApiImpl implements MindooDBAppDragApi {
 
 class MindooDBAppSessionImpl implements MindooDBAppSession {
   public readonly menus: MindooDBAppMenuApi;
+  public readonly keys: MindooDBAppKeysApi;
   public readonly drag: MindooDBAppDragApiImpl;
   public readonly storage: MindooDBAppStorageApi;
   public readonly agent: MindooDBAppAgentApiImpl;
@@ -2254,6 +2258,26 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
         await this.rpc.call<MindooDBAppShowMenuResult>("menus.show", input),
       hide: async () => {
         await this.rpc.call("menus.hide", {});
+      },
+    };
+    this.keys = {
+      status: async (keyId: string) => {
+        try {
+          return await this.rpc.call<MindooDBAppKeyStatusResult>("keys.status", { keyId: String(keyId) });
+        } catch (error) {
+          const code = (error as { code?: unknown } | null)?.code;
+          if (code === "method-not-found" || code === "unsupported") return { status: "unknown" };
+          throw error;
+        }
+      },
+      create: async (keyId: string) => {
+        try {
+          return await this.rpc.call<MindooDBAppKeyCreateResult>("keys.create", { keyId: String(keyId) });
+        } catch (error) {
+          const code = (error as { code?: unknown } | null)?.code;
+          if (code === "method-not-found" || code === "unsupported") return { status: "unknown", done: false };
+          throw error;
+        }
       },
     };
     this.drag = new MindooDBAppDragApiImpl(this.rpc);
