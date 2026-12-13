@@ -1261,6 +1261,22 @@ What they hand to others reaches back only as far as they can read themselves:
 `historyFrom`. Who is *allowed* to add or remove is up to your app and the tenant's
 access rules.
 
+#### Deposit keys
+
+Someone who may only deposit into a database (a gateway with `doc_deposit`, a guest)
+cannot read the group document, so it cannot encrypt with the group. A member creates a
+deposit key for the group instead and hands its public half to the depositor:
+
+```ts
+const key = await db.documents.createDepositKey?.(group.id);
+// key.publicKeyPem → the depositor seals with recipients: [{ devicePem: key.publicKeyPem }]
+const keys = await db.documents.listDepositKeys?.(group.id); // newest first
+```
+
+The group's members open every delivery, members added later included. Both methods are
+optional (Haven with SDK 0.4.4 or later) and need the `create` (create) or `read` (list)
+capability.
+
 ### Directory users
 
 With the `directory` capability, `db.directory.listUsers()` returns the tenant's active usernames, e.g. for a recipient picker. For large directories ask for pages instead, with an optional case-insensitive search:
@@ -3618,6 +3634,8 @@ Host-kept key/value state, the only durable storage a hosted app has. See [Stora
 | `revealHistory(docId, recipients)` | `Promise<MindooDBAppDocument>`               |
 | `removeRecipients(docId, recipients)` | `Promise<MindooDBAppDocument>`            |
 | `setRecipients(docId, recipients)` | `Promise<MindooDBAppDocument>`               |
+| `createDepositKey?(groupDocId)`    | `Promise<MindooDBAppDepositKey>`             |
+| `listDepositKeys?(groupDocId?)`    | `Promise<MindooDBAppDepositKey[]>`           |
 | `delete(docId)`                    | `Promise<{ ok: true }>`                      |
 | `undelete(docId)`                  | `Promise<{ ok: true }>`                      |
 | `getDefaultCreateKeyId()`          | `Promise<string>`                            |

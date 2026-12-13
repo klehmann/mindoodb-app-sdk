@@ -33,6 +33,8 @@ const DOCUMENT_REQUIREMENTS: Record<string, Requirement> = {
   revealHistory: ["update"],
   removeRecipients: ["update"],
   setRecipients: ["update"],
+  createDepositKey: ["create"],
+  listDepositKeys: ["read"],
   delete: ["delete"],
   deleteMany: ["delete"],
   undelete: ["delete"],

@@ -981,6 +981,25 @@ export interface MindooDBAppAccessDecision {
  * reader unless {@link includeSelf} is `false`.
  */
 /** Options of `documents.addRecipients`. */
+/**
+ * A deposit key of a key group (MindooDB docs/userkeys.md §6.8): depositors who cannot
+ * read the database (a gateway with `doc_deposit`, a guest) seal deliveries to
+ * `publicKeyPem` (`recipients: [{ devicePem }]` on their side); the group's members
+ * open them, members added later included.
+ */
+export interface MindooDBAppDepositKey {
+  /** Id of the document holding the private half (sealed with the group's key). */
+  docId: string;
+  /** The key group document whose members open deliveries. */
+  groupDocId: string;
+  /** Public half (SPKI PEM) depositors seal to. */
+  publicKeyPem: string;
+  /** Fingerprint of `publicKeyPem`, as the recipient wraps of a delivery carry it. */
+  fingerprint: string;
+  /** Creation time (ms). */
+  createdAt: number;
+}
+
 export interface MindooDBAppAddRecipientsOptions {
   /**
    * `"all"` (default): new readers decrypt everything written so far, as far
@@ -5309,6 +5328,20 @@ export interface MindooDBAppDocumentApi {
     recipients: string[],
     options?: MindooDBAppRecipientOptions,
   ): Promise<MindooDBAppDocument>;
+  /**
+   * Create a deposit key for a key group document of this database (a document created
+   * with {@link MindooDBAppCreateDocumentInput.recipients}): a key pair whose public half
+   * someone who may only deposit seals deliveries to, and whose private half only the
+   * group's members open. The caller must be a member. Rotating means creating another;
+   * older ones stay readable. Requires the `create` capability. Optional: a host before
+   * SDK 0.4.4 does not offer it.
+   */
+  createDepositKey?(groupDocId: string): Promise<MindooDBAppDepositKey>;
+  /**
+   * The deposit keys of this database the user can read, newest first; only those of
+   * `groupDocId` when given. Optional like {@link createDepositKey}.
+   */
+  listDepositKeys?(groupDocId?: string): Promise<MindooDBAppDepositKey[]>;
   /**
    * Mark a document as deleted by writing a lifecycle tombstone. The
    * append-only history keeps the document body, so {@link undelete} can

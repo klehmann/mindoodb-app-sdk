@@ -469,6 +469,22 @@ describe("mindoodb-app-sdk/testing", () => {
     });
   });
 
+  it("creates and lists deposit keys of a key group over the bridge", async () => {
+    const mock = createMockMindooDBAppBridge({
+      databases: [{ info: { id: "inbox", title: "Inbox", capabilities: ["read", "create", "update"] } }],
+    });
+    const session = await mock.bridge.connect();
+    const database = await session.openDatabase("inbox");
+    const group = await database.documents.create({ set: { type: "cms.keygroup", title: "Event feedback" }, recipients: ["cn=Ada/o=Acme"] });
+    const key = await database.documents.createDepositKey!(group.id);
+    expect(key).toMatchObject({ groupDocId: group.id, publicKeyPem: expect.stringContaining("BEGIN PUBLIC KEY") });
+    expect(await database.documents.listDepositKeys!(group.id)).toEqual([key]);
+    expect(await database.documents.listDepositKeys!("other")).toEqual([]);
+    // Only a group document (created with recipients) can have one.
+    const plain = await database.documents.create({ set: { title: "plain" } });
+    await expect(database.documents.createDepositKey!(plain.id)).rejects.toThrow(/created with recipients/);
+  });
+
   it("adds and removes sealed recipients in the mock bridge", async () => {
     const mock = createMockMindooDBAppBridge({
       databases: [{
