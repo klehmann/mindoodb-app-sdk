@@ -1274,6 +1274,16 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
           recipients,
           recipientOptions: options,
         }),
+      createDepositKey: async (groupDocId) =>
+        await this.rpc.call("documents.createDepositKey", {
+          databaseId: this.databaseId,
+          groupDocId,
+        }),
+      listDepositKeys: async (groupDocId) =>
+        await this.rpc.call("documents.listDepositKeys", {
+          databaseId: this.databaseId,
+          ...(groupDocId ? { groupDocId } : {}),
+        }),
       delete: async (docId) =>
         await this.rpc.call("documents.delete", {
           databaseId: this.databaseId,

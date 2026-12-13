@@ -119,6 +119,7 @@ import type {
   MindooDBAppSignStatementInput,
   MindooDBAppTimestampApi,
   MindooDBAppTimestampInput,
+  MindooDBAppDepositKey,
   MindooDBAppDocument,
   MindooDBAppDocumentApi,
   MindooDBAppAggregateRequest,
@@ -3335,6 +3336,8 @@ function createDatabaseHandle(
   // listHistory / getAtTimestamp / getAtRevision read, as MindooDB keeps a
   // document's revisions.
   const revisions = new Map<string, MockRevision[]>();
+  /** Deposit keys created in this mock database (`documents.createDepositKey`). */
+  const mockDepositKeys: MindooDBAppDepositKey[] = [];
   const storedDocuments = new (class extends Map<string, MockStoredDocument> {
     override set(id: string, document: MockStoredDocument) {
       changedAt.set(id, ++changeSequence);
@@ -4056,6 +4059,29 @@ function createDatabaseHandle(
         );
       }
       return persistEncryptFor(docId, mockEncryptForMap(recipients));
+    },
+    async createDepositKey(groupDocId: string) {
+      const group = storedDocuments.get(groupDocId);
+      if (!group || group.isDeleted || !group.data._encryptFor) {
+        throw new Error(`group document "${groupDocId}" does not exist in this database or was not created with recipients`);
+      }
+      // A fake key pair: the mock seals nothing, depositors only need a stable public half.
+      const fingerprint = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join(":");
+      const info = {
+        docId: `dkey_${fingerprint.replace(/:/g, "")}`,
+        groupDocId,
+        publicKeyPem: `-----BEGIN PUBLIC KEY-----\nMOCK${fingerprint.replace(/:/g, "")}\n-----END PUBLIC KEY-----`,
+        fingerprint,
+        createdAt: Date.now(),
+      };
+      mockDepositKeys.push(info);
+      return { ...info };
+    },
+    async listDepositKeys(groupDocId?: string) {
+      return mockDepositKeys
+        .filter((key) => !groupDocId || key.groupDocId === groupDocId)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((key) => ({ ...key }));
     },
     async delete(_docId: string) {
       const existing = storedDocuments.get(_docId);
@@ -7813,6 +7839,16 @@ export function createFakeBridgeHost(
             String(params.docId),
             Array.isArray(params.recipients) ? params.recipients.map(String) : [],
           );
+      case "documents.createDepositKey": {
+        const documents = state.getDatabase(String(params.databaseId)).documents;
+        if (!documents.createDepositKey) throw new Error("documents.createDepositKey is not available");
+        return await documents.createDepositKey(String(params.groupDocId));
+      }
+      case "documents.listDepositKeys": {
+        const documents = state.getDatabase(String(params.databaseId)).documents;
+        if (!documents.listDepositKeys) throw new Error("documents.listDepositKeys is not available");
+        return await documents.listDepositKeys(typeof params.groupDocId === "string" && params.groupDocId ? params.groupDocId : undefined);
+      }
       case "documents.setRecipients":
         return await state
           .getDatabase(String(params.databaseId))
