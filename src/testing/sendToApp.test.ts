@@ -32,7 +32,9 @@ describe("session.apps", () => {
       offers: [{ type: "Text/Markdown", data: "**Offer**" }],
       files: [{ name: "Offer.pdf", type: "application/pdf", read: async () => new Uint8Array([37, 80, 68, 70]) }],
       source: { databaseId: "docs", docId: "d1" },
+      hints: { people: [{ email: " paul@example.com ", role: "from" }, { name: "" }], subject: "Offer", date: "" },
     });
+    expect(payload.hints).toEqual({ people: [{ email: "paul@example.com", role: "from" }], subject: "Offer" });
     expect(payload.offers).toEqual([{ type: "text/markdown", data: "**Offer**" }]);
     expect(payload.files.map((file) => [file.name, file.type, file.data.byteLength])).toEqual([["Offer.pdf", "application/pdf", 4]]);
     expect(payload.source).toEqual({ databaseId: "docs", docId: "d1" });

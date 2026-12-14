@@ -69,6 +69,7 @@ import type {
   MindooDBAppIncomingItem,
   MindooDBAppIncomingResult,
   MindooDBAppIncomingSender,
+  MindooDBAppSendHints,
   MindooDBAppIncomingSource,
   MindooDBAppAttachmentApi,
   MindooDBAppAttachmentInfo,
@@ -5034,7 +5035,11 @@ function createMockSessionState(
       }
       return await mockSendApps.sendFile(
         { name: attachmentName, type: listed?.mimeType ?? "application/octet-stream", data },
-        { ...(sendOptions?.targetId ? { targetId: sendOptions.targetId } : {}), source: { databaseId, docId } },
+        {
+          ...(sendOptions?.targetId ? { targetId: sendOptions.targetId } : {}),
+          ...(sendOptions?.hints ? { hints: sendOptions.hints } : {}),
+          source: { databaseId, docId },
+        },
       );
     };
     databaseHandles.set(
@@ -8156,7 +8161,10 @@ export function createFakeBridgeHost(
           .attachments.sendToApp(
             String(params.docId),
             String(params.attachmentName),
-            typeof params.targetId === "string" ? { targetId: params.targetId } : undefined,
+            {
+              ...(typeof params.targetId === "string" ? { targetId: params.targetId } : {}),
+              ...(params.hints ? { hints: params.hints as MindooDBAppSendHints } : {}),
+            },
           );
       case "attachments.openPreview":
         return await state

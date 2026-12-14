@@ -41,7 +41,7 @@ import { parseMindooDBFormulaBooleanExpression } from "mindoodb-view-language";
 import { MindooDBAppAgentApiImpl } from "./agentTools";
 import { MindooDBAppEmbedsClient } from "./embeds";
 import { MindooDBAppIncomingApiImpl } from "./incomingContent";
-import { MindooDBAppSendApiImpl } from "./sendToApp";
+import { cleanSendHints, MindooDBAppSendApiImpl } from "./sendToApp";
 import { MindooDBAppShelfApiImpl } from "./shelf";
 import { MindooDBAppFilesApiImpl } from "./files";
 import { MindooDBAppPdfApiImpl } from "./pdf";
@@ -1800,6 +1800,7 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
             docId,
             attachmentName,
             ...(options?.targetId ? { targetId: options.targetId } : {}),
+            ...(cleanSendHints(options?.hints) ? { hints: cleanSendHints(options?.hints) } : {}),
           });
         } catch (error) {
           const code = (error as { code?: unknown } | null)?.code;

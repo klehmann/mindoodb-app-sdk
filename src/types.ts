@@ -2065,6 +2065,23 @@ export interface MindooDBAppIncomingContentInfo {
   offers?: Record<string, string>;
   /** The sending app (`source: "app"`). */
   from?: MindooDBAppIncomingSender;
+  /** What the sending app says about the content (`source: "app"`). See {@link MindooDBAppSendHints}. */
+  hints?: MindooDBAppSendHints;
+}
+
+/**
+ * What the sending app knows about the content, for the target to suggest
+ * where it goes: the people of a mail (the CRM files it with that contact),
+ * its subject. Written by the sender, so a hint, never a fact: targets show
+ * their suggestion and let the user decide.
+ */
+export interface MindooDBAppSendHints {
+  /** At most 20. */
+  people?: Array<{ email?: string; name?: string; role?: "from" | "to" | "cc" | "author" }>;
+  /** At most 200 characters. */
+  subject?: string;
+  /** ISO time the content is from, e.g. when the mail arrived. */
+  date?: string;
 }
 
 /** An item as the app's handler sees it. */
@@ -2085,6 +2102,8 @@ export interface MindooDBAppIncomingContent {
   offers?: Record<string, string>;
   /** See {@link MindooDBAppIncomingContentInfo.from}. */
   from?: MindooDBAppIncomingSender;
+  /** See {@link MindooDBAppIncomingContentInfo.hints}. */
+  hints?: MindooDBAppSendHints;
 }
 
 /** The handler's answer; Haven shows it to the user and clears the queue. */
@@ -2193,6 +2212,8 @@ export interface MindooDBAppSendInput {
   targetId?: string;
   /** The document the content comes from, passed on to the target as `from`. */
   source?: { databaseId: string; docId: string };
+  /** What the sender knows about the content (people, subject), passed on as `hints`. */
+  hints?: MindooDBAppSendHints;
   /**
    * With {@link targetId}: keep this app in front. A target that runs already
    * gets the content without being shown; one that has to start is shown while
@@ -6757,7 +6778,11 @@ export interface MindooDBAppAttachmentApi {
    * or, without one, through Haven's picker. The preview Haven opens with
    * {@link openPreview} offers the same as a button. Needs the `attachments` permission.
    */
-  sendToApp(docId: string, attachmentName: string, options?: { targetId?: string }): Promise<MindooDBAppSendResult>;
+  sendToApp(
+    docId: string,
+    attachmentName: string,
+    options?: { targetId?: string; hints?: MindooDBAppSendHints },
+  ): Promise<MindooDBAppSendResult>;
   /**
    * Keep attachments on this device so they open without a connection, e.g.
    * a presentation for a meeting in a dead zone. Matters for databases with

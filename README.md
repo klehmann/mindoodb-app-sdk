@@ -759,6 +759,10 @@ const result = await session.apps.open({
 - Not installed: Haven asks the user whether to install it, from the App Store when it lists an app at that address, else from `installUrl` (Haven reads the definition there itself and shows what the app would get). It installs only an app with that `appId`, never without asking, and opens it afterwards (`installed`). The user's no is `declined`.
 - In tests, `mock.apps.opened()` lists the calls and `mock.apps.answerOpen()` sets the answer (default `opened`).
 
+#### Hints for the target
+
+`send({ hints })` (and `attachments.sendToApp(docId, name, { hints })`) tells the target what the sender knows about the content: `people` (email, name, role `from`/`to`/`cc`/`author`), `subject`, `date`. The target gets them as `content.hints`, e.g. the CRM suggests the contact a mail attachment came from. They come from the sending app, so targets suggest from them and let the user decide.
+
 #### Attachments: "Send to …"
 
 Haven's attachment preview (`attachments.openPreview`) has a **Send to …** button: the file goes to another app or to Haven's shelf, from this app, without any code in the app. For an app's own attachment list (a context menu, a row button) there is `attachments.sendToApp`: Haven reads the file itself, so the bytes never pass through the app.

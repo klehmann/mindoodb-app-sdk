@@ -23,6 +23,7 @@ import type {
   MindooDBAppOpenAppInput,
   MindooDBAppOpenAppResult,
   MindooDBAppSendApi,
+  MindooDBAppSendHints,
   MindooDBAppSendInput,
   MindooDBAppSendResult,
   MindooDBAppSendTarget,
@@ -37,6 +38,7 @@ export interface MockSentContent {
   files: Array<{ name: string; type: string; size: number; data: Uint8Array }>;
   targetId?: string;
   source?: { databaseId: string; docId: string };
+  hints?: MindooDBAppSendHints;
 }
 
 export interface MockSendAppsController {
@@ -77,6 +79,7 @@ export function createMockSendApps() {
       files: payload.files.map((file) => ({ name: file.name, type: file.type, size: file.data.byteLength, data: file.data })),
       ...(payload.targetId ? { targetId: payload.targetId } : {}),
       ...(payload.source ? { source: { ...payload.source } } : {}),
+      ...(payload.hints ? { hints: payload.hints } : {}),
     };
     sentLog.push(entry);
     return entry;
@@ -136,7 +139,7 @@ export function createMockSendApps() {
   /** An attachment the app sent with `attachments.sendToApp`: recorded and answered like a send. */
   async function sendFile(
     file: { name: string; type: string; data: Uint8Array },
-    options: { targetId?: string; source?: { databaseId: string; docId: string } } = {},
+    options: { targetId?: string; source?: { databaseId: string; docId: string }; hints?: MindooDBAppSendHints } = {},
   ): Promise<MindooDBAppSendResult> {
     return await answerFor(
       record({
@@ -144,6 +147,7 @@ export function createMockSendApps() {
         files: [file],
         ...(options.targetId ? { targetId: options.targetId } : {}),
         ...(options.source ? { source: options.source } : {}),
+        ...(options.hints ? { hints: options.hints } : {}),
       } as MindooDBAppSendPayload),
     );
   }
@@ -267,6 +271,7 @@ export interface MockBridgedIncomingInput {
   /** Content another app sent: its offers by type. */
   offers?: Record<string, string>;
   from?: MindooDBAppIncomingSender;
+  hints?: MindooDBAppSendHints;
 }
 
 export interface MockIncomingBridgeController {
@@ -329,6 +334,7 @@ export function createMockIncomingBridge() {
       items,
       ...(input.offers ? { offers: { ...input.offers } } : {}),
       ...(input.from ? { from: { ...input.from } } : {}),
+      ...(input.hints ? { hints: { ...input.hints } } : {}),
     };
     return new Promise((resolve) => {
       deliveries.set(deliveryId, { info, blobs, sent: false, settle: resolve });
