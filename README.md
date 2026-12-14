@@ -807,6 +807,37 @@ if (snippet) insert(snippet.html ?? snippet.markdown ?? snippet.text);
 
 A snippet is at most `MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES` (1 MB, all formats together); `title` is optional (Haven uses the first line). Picked snippets carry `title`, `text`, `html?`, `markdown?`, `pinned` and `from`. Pinned snippets are text modules the user keeps. In tests: `mock.shelf.putSnippet({...})`, `mock.shelf.snippets()`, `mock.shelf.textPicks()`, `mock.shelf.answerPickText(fn | null)`.
 
+##### Right-click: clipboard and shelf
+
+A browser does not let a page add items to its own context menu; an app can only replace it. And a click in Haven's menu is not a user action in the app's frame, so the app could not copy or paste after it (Safari, iOS and Haven Desktop refuse). Haven therefore does the clipboard part itself. For a text field or editor one call does it all:
+
+```ts
+import { bindShelfContextMenu } from "mindoodb-app-sdk";
+
+const menu = await bindShelfContextMenu(session, editorElement, {
+  getSelection: () => (editor.hasSelection() ? { text: editor.selectedText(), html: editor.selectedHtml() } : null),
+  insert: (content) => editor.insertContent(content.html ?? content.text), // replaces the selection
+  deleteSelection: () => editor.deleteSelection(), // enables Cut
+  editable: () => !readOnly,
+  locale: () => currentLocale, // Haven's locale; labels follow it
+});
+if (!menu.active) showShelfButtonsInToolbar(); // Haven cannot write the clipboard here: the browser menu stays
+// later: menu.dispose()
+```
+
+Right-click then opens Haven's menu with **Cut, Copy, Paste, Put on shelf, Paste from shelf…** (and `extraItems`, whose ids go to `onItem`). Shift + right-click keeps the browser's menu with its spelling suggestions. The helper only takes over the right-click where `session.clipboard.status()` says Haven can write the clipboard; Paste is left out where reading is `denied` or `unsupported`.
+
+Apps with their own context menu (Vega's node menu has many more items) use the parts:
+
+- `session.clipboard.status()` → `{ write, read: "granted" | "prompt" | "denied" | "unsupported" }`.
+- `session.clipboard.write({ text, html?, offers? })` in the click of the app's own menu: the SDK writes from the app's frame when it may (`allowClipboardWrite`), else Haven does. `offers` carry the app's own formats (`application/x-mindoo-vega-nodes`): the system clipboard only takes text and HTML, so Haven keeps the offers and returns them with the same text.
+- `session.clipboard.read()` → `{ text, html?, offers? }` or `null`; always through Haven (an app frame may not read).
+- In Haven's menu (`session.menus.show`): give items `clipboard: "copy" | "cut" | "paste"` and the menu `clipboard: { text, html?, offers? }`; Haven acts in the click and returns `result.clipboard` (`written`, `read` with `content`, or `failed`).
+- `shelf.put` takes `offers` too, and `shelf.pickText` returns them.
+- `mindooDBAppEditMenuLabels(locale)` and `mindooDBAppShelfMenuLabels(locale)` name the items in Haven's words.
+
+In tests: `mock.clipboard.setStatus(...)`, `contents()`, `setContents(...)`, `writes()`, and `mock.menus.current()`, `select(itemId)`, `dismiss()` (items with `clipboard` act like Haven).
+
 ### Quick actions (iOS Shortcuts, Action Button, Siri)
 
 An app can offer a few actions that run from outside Haven. In Haven's iOS app they appear in Shortcuts as "Run Haven action", so the user can put "Start timer" or "New task" on the iPhone's Action Button, ask Siri, or build their own shortcut around it. Declare them in `haven-app.json`:

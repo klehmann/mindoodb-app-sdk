@@ -2180,7 +2180,7 @@ export interface MindooDBAppShelfItem {
   from?: MindooDBAppIncomingSender;
 }
 
-/** Largest text snippet for the shelf: `text`, `html` and `markdown` together, in UTF-8 bytes. */
+/** Largest text snippet for the shelf: `text`, `html`, `markdown` and `offers` together, in UTF-8 bytes. */
 export const MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES = 1024 * 1024;
 
 /**
@@ -2194,6 +2194,8 @@ export interface MindooDBAppShelfSnippetInput {
   html?: string;
   /** The same as Markdown. */
   markdown?: string;
+  /** The same in the app's own formats (e.g. Vega's nodes), for apps that read them back. */
+  offers?: MindooDBAppContentOffer[];
   /** A short label for the shelf; Haven takes the first line of `text` without one. */
   title?: string;
 }
@@ -2204,6 +2206,8 @@ export interface MindooDBAppShelfSnippet {
   text: string;
   html?: string;
   markdown?: string;
+  /** The app formats it was put on the shelf with. */
+  offers?: MindooDBAppContentOffer[];
   /** Pinned snippets stay on the shelf (text modules); others leave after seven days. */
   pinned: boolean;
   /** The app it was put on the shelf from. */
@@ -4313,6 +4317,15 @@ export interface MindooDBAppMenuCommandItem {
   destructive?: boolean;
   checked?: boolean;
   items?: MindooDBAppMenuItem[];
+  /**
+   * Haven does the clipboard part of this item itself, in the click that
+   * selects it: `copy` and `cut` write the menu's {@link MindooDBAppShowMenuInput.clipboard},
+   * `paste` reads the clipboard. The outcome comes back in
+   * {@link MindooDBAppMenuSelectionResult.clipboard}. A click in Haven's menu
+   * is not a user action in the app's frame, so the app could not do it itself
+   * (Safari, iOS, Haven Desktop refuse).
+   */
+  clipboard?: "copy" | "cut" | "paste";
 }
 
 /** Structured menu item transported over the app bridge. */
@@ -4333,6 +4346,8 @@ export interface MindooDBAppShowMenuInput {
   dismissOnEscape?: boolean;
   /** Dismiss when the app viewport is resized (default `true`). */
   dismissOnViewportChange?: boolean;
+  /** What `copy` and `cut` items write to the clipboard: the selection (see {@link MindooDBAppMenuCommandItem.clipboard}). */
+  clipboard?: MindooDBAppClipboardContent;
 }
 
 /** Reason why a host-rendered menu was dismissed without a selection. */
@@ -4348,6 +4363,78 @@ export type MindooDBAppMenuDismissReason =
 export interface MindooDBAppMenuSelectionResult {
   action: "selected";
   itemId: string;
+  /** For an item with `clipboard`: what Haven did. Absent on Havens without it. */
+  clipboard?: MindooDBAppClipboardOutcome;
+}
+
+/** What Haven did for a menu item's clipboard part. */
+export type MindooDBAppClipboardOutcome =
+  | { status: "written" }
+  | { status: "read"; content: MindooDBAppClipboardContent }
+  | { status: "failed"; message?: string };
+
+/** Whether the app's clipboard calls can work here; {@link MindooDBAppClipboardApi.status}. */
+export type MindooDBAppClipboardReadState = "granted" | "prompt" | "denied" | "unsupported";
+
+export interface MindooDBAppClipboardStatus {
+  /** Haven can write to the clipboard for the app. */
+  write: boolean;
+  /**
+   * Reading: `granted` without asking, `prompt` with a confirmation (Safari,
+   * iOS: the system's "Paste" bubble), `denied` by the user or browser,
+   * `unsupported` where the browser cannot read at all.
+   */
+  read: MindooDBAppClipboardReadState;
+}
+
+/**
+ * Clipboard content: plain text, HTML for rich text, and `offers` in the
+ * app's own formats (e.g. `application/x-mindoo-vega-nodes`). The system
+ * clipboard only carries text and HTML; Haven keeps the offers and hands them
+ * back with the same text, so they survive between apps in Haven.
+ */
+export interface MindooDBAppClipboardContent {
+  text: string;
+  html?: string;
+  offers?: MindooDBAppContentOffer[];
+}
+
+export type MindooDBAppClipboardWriteResult = { status: "written" } | { status: "failed"; message?: string };
+
+/**
+ * `session.clipboard`: copy and paste through Haven, for apps with their own
+ * context menus. In a click in the app's own menu the SDK writes directly when
+ * the frame may (`allowClipboardWrite`), else through Haven; reading always
+ * goes through Haven (an app frame may not read the clipboard). For Haven's
+ * menu use items with `clipboard` instead (or {@link bindShelfContextMenu}).
+ */
+export interface MindooDBAppClipboardApi {
+  status(): Promise<MindooDBAppClipboardStatus>;
+  write(content: MindooDBAppClipboardContent): Promise<MindooDBAppClipboardWriteResult>;
+  /** The clipboard's content, or `null` when it is empty, denied or the user cancelled. */
+  read(): Promise<MindooDBAppClipboardContent | null>;
+}
+
+/** Most offers in clipboard content, and the largest one in UTF-8 bytes. */
+export const MINDOODB_APP_CLIPBOARD_MAX_OFFERS = 8;
+export const MINDOODB_APP_CLIPBOARD_MAX_BYTES = 1024 * 1024;
+
+const EDIT_MENU_LABELS: Record<string, { cut: string; copy: string; paste: string }> = {
+  en: { cut: "Cut", copy: "Copy", paste: "Paste" },
+  de: { cut: "Ausschneiden", copy: "Kopieren", paste: "Einfügen" },
+  es: { cut: "Cortar", copy: "Copiar", paste: "Pegar" },
+  fr: { cut: "Couper", copy: "Copier", paste: "Coller" },
+  it: { cut: "Taglia", copy: "Copia", paste: "Incolla" },
+  nb: { cut: "Klipp ut", copy: "Kopier", paste: "Lim inn" },
+  nl: { cut: "Knippen", copy: "Kopiëren", paste: "Plakken" },
+  pl: { cut: "Wytnij", copy: "Kopiuj", paste: "Wklej" },
+};
+
+/** Cut, Copy and Paste in Haven's words, for app menus; like {@link mindooDBAppShelfMenuLabels}. */
+export function mindooDBAppEditMenuLabels(locale?: string | null): { cut: string; copy: string; paste: string } {
+  const primary = String(locale ?? "en").toLowerCase().split(/[-_]/)[0] ?? "en";
+  const language = primary === "no" || primary === "nn" ? "nb" : primary;
+  return { ...(EDIT_MENU_LABELS[language] ?? EDIT_MENU_LABELS.en!) };
 }
 
 /** Dismissal result returned from a host-rendered menu. */
@@ -7607,6 +7694,8 @@ export interface MindooDBAppSession {
    */
   openSettings(input: MindooDBAppOpenSettingsInput): Promise<MindooDBAppOpenSettingsResult>;
   menus: MindooDBAppMenuApi;
+  /** Copy and paste through Haven. See {@link MindooDBAppClipboardApi}. */
+  clipboard: MindooDBAppClipboardApi;
   /** Gateway keys the app declares: status and the admin's setup in Haven. */
   keys: MindooDBAppKeysApi;
   /** Components (embeddable editors) that installed apps offer. */

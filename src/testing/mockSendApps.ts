@@ -10,6 +10,7 @@
  * @module mockSendApps
  */
 import { replyOffers } from "../client/incomingContent";
+import { cleanClipboardContent } from "../client/clipboard";
 import { cleanShelfSnippet, toShelfSnippets } from "../client/shelf";
 import { toSendPayload, type MindooDBAppSendPayload } from "../client/sendToApp";
 import type {
@@ -30,6 +31,11 @@ import type {
   MindooDBAppSendTarget,
   MindooDBAppSendTargetQuery,
   MindooDBAppShelfApi,
+  MindooDBAppClipboardApi,
+  MindooDBAppClipboardContent,
+  MindooDBAppClipboardOutcome,
+  MindooDBAppClipboardStatus,
+  MindooDBAppClipboardWriteResult,
   MindooDBAppShelfItem,
   MindooDBAppShelfSnippet,
   MindooDBAppShelfSnippetInput,
@@ -436,4 +442,82 @@ export function createMockIncomingBridge() {
   };
 
   return { dispatch, controller };
+}
+
+export interface MockClipboardController {
+  /** What `clipboard.status()` answers (default: write true, read "granted"). */
+  setStatus(status: Partial<MindooDBAppClipboardStatus>): void;
+  /** The clipboard's content, as the app last wrote it or the test set it. */
+  contents(): MindooDBAppClipboardContent | null;
+  /** Sets the clipboard, as if the user copied in another program. */
+  setContents(content: MindooDBAppClipboardContent | null): void;
+  /** Every write the app made (`clipboard.write` and Copy/Cut menu items), oldest first. */
+  writes(): MindooDBAppClipboardContent[];
+}
+
+/** The clipboard as the mocks play it (`session.clipboard`, menu items with `clipboard`). */
+export function createMockClipboard() {
+  let status: MindooDBAppClipboardStatus = { write: true, read: "granted" };
+  let current: MindooDBAppClipboardContent | null = null;
+  const writeLog: MindooDBAppClipboardContent[] = [];
+
+  function write(content: MindooDBAppClipboardContent): MindooDBAppClipboardWriteResult {
+    if (!status.write) return { status: "failed", message: "The clipboard cannot be written here." };
+    const clean = cleanClipboardContent(content);
+    if (!clean) return { status: "failed", message: "Nothing to write." };
+    current = clean;
+    writeLog.push(clean);
+    return { status: "written" };
+  }
+
+  function read(): MindooDBAppClipboardContent | null {
+    if (status.read === "denied" || status.read === "unsupported") return null;
+    return current ? { ...current, ...(current.offers ? { offers: current.offers.map((offer) => ({ ...offer })) } : {}) } : null;
+  }
+
+  /** What Haven does for a menu item with `clipboard` in the click. */
+  function menuOutcome(kind: "copy" | "cut" | "paste", content: MindooDBAppClipboardContent | undefined): MindooDBAppClipboardOutcome {
+    if (kind === "paste") {
+      const read_ = read();
+      return read_ ? { status: "read", content: read_ } : { status: "failed", message: "The clipboard is empty or cannot be read." };
+    }
+    if (!content) return { status: "failed", message: "Nothing is selected." };
+    const result = write(content);
+    return result.status === "written" ? { status: "written" } : { status: "failed", ...(result.message ? { message: result.message } : {}) };
+  }
+
+  const api: MindooDBAppClipboardApi = {
+    async status() {
+      return { ...status };
+    },
+    async write(content) {
+      if (!cleanClipboardContent(content)) throw new TypeError("clipboard.write needs content with text.");
+      return write(content);
+    },
+    async read() {
+      return read();
+    },
+  };
+
+  async function dispatch(method: string, params: unknown) {
+    if (method === "clipboard.status") return { result: { ...status } };
+    if (method === "clipboard.write") {
+      return { result: write(((params ?? {}) as { content: MindooDBAppClipboardContent }).content) };
+    }
+    if (method === "clipboard.read") return { result: { content: read() } };
+    return undefined;
+  }
+
+  const controller: MockClipboardController = {
+    setStatus(next) {
+      status = { ...status, ...next };
+    },
+    contents: () => (current ? { ...current } : null),
+    setContents(content) {
+      current = content ? cleanClipboardContent(content) : null;
+    },
+    writes: () => writeLog.map((entry) => ({ ...entry })),
+  };
+
+  return { api, dispatch, controller, menuOutcome };
 }
