@@ -9,6 +9,7 @@ import {
   type MindooDBAppOpenAppResult,
   type MindooDBAppSendApi,
   type MindooDBAppSendInput,
+  type MindooDBAppSendHints,
   type MindooDBAppSendResult,
   type MindooDBAppSendTarget,
   type MindooDBAppSendTargetQuery,
@@ -29,6 +30,30 @@ export interface MindooDBAppSendPayload {
   targetId?: string;
   background?: boolean;
   source?: { databaseId: string; docId: string };
+  hints?: MindooDBAppSendHints;
+}
+
+/** The hints within their limits; `undefined` when nothing is left. */
+export function cleanSendHints(hints: MindooDBAppSendHints | undefined): MindooDBAppSendHints | undefined {
+  if (!hints || typeof hints !== "object") return undefined;
+  const text = (value: unknown, max: number) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined);
+  const roles = new Set(["from", "to", "cc", "author"]);
+  const people = (Array.isArray(hints.people) ? hints.people : [])
+    .slice(0, 20)
+    .map((person) => ({
+      ...(text(person?.email, 320) ? { email: text(person?.email, 320)! } : {}),
+      ...(text(person?.name, 200) ? { name: text(person?.name, 200)! } : {}),
+      ...(person?.role && roles.has(person.role) ? { role: person.role } : {}),
+    }))
+    .filter((person) => person.email || person.name);
+  const subject = text(hints.subject, 200);
+  const date = text(hints.date, 40);
+  const cleaned: MindooDBAppSendHints = {
+    ...(people.length ? { people } : {}),
+    ...(subject ? { subject } : {}),
+    ...(date ? { date } : {}),
+  };
+  return Object.keys(cleaned).length ? cleaned : undefined;
 }
 
 function isUnknownMethod(error: unknown): boolean {
@@ -105,6 +130,7 @@ export async function toSendPayload(input: MindooDBAppSendInput): Promise<Mindoo
     ...(input.source?.databaseId && input.source.docId
       ? { source: { databaseId: input.source.databaseId, docId: input.source.docId } }
       : {}),
+    ...(cleanSendHints(input.hints) ? { hints: cleanSendHints(input.hints)! } : {}),
   };
 }
 

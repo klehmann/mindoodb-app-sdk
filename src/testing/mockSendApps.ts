@@ -23,10 +23,13 @@ import type {
   MindooDBAppOpenAppInput,
   MindooDBAppOpenAppResult,
   MindooDBAppSendApi,
+  MindooDBAppSendHints,
   MindooDBAppSendInput,
   MindooDBAppSendResult,
   MindooDBAppSendTarget,
   MindooDBAppSendTargetQuery,
+  MindooDBAppShelfApi,
+  MindooDBAppShelfItem,
 } from "../types";
 
 /** A send the app made, with its files' bytes. */
@@ -35,6 +38,7 @@ export interface MockSentContent {
   files: Array<{ name: string; type: string; size: number; data: Uint8Array }>;
   targetId?: string;
   source?: { databaseId: string; docId: string };
+  hints?: MindooDBAppSendHints;
 }
 
 export interface MockSendAppsController {
@@ -75,6 +79,7 @@ export function createMockSendApps() {
       files: payload.files.map((file) => ({ name: file.name, type: file.type, size: file.data.byteLength, data: file.data })),
       ...(payload.targetId ? { targetId: payload.targetId } : {}),
       ...(payload.source ? { source: { ...payload.source } } : {}),
+      ...(payload.hints ? { hints: payload.hints } : {}),
     };
     sentLog.push(entry);
     return entry;
@@ -131,6 +136,130 @@ export function createMockSendApps() {
     },
   };
 
+  /** An attachment the app sent with `attachments.sendToApp`: recorded and answered like a send. */
+  async function sendFile(
+    file: { name: string; type: string; data: Uint8Array },
+    options: { targetId?: string; source?: { databaseId: string; docId: string }; hints?: MindooDBAppSendHints } = {},
+  ): Promise<MindooDBAppSendResult> {
+    return await answerFor(
+      record({
+        offers: [],
+        files: [file],
+        ...(options.targetId ? { targetId: options.targetId } : {}),
+        ...(options.source ? { source: options.source } : {}),
+        ...(options.hints ? { hints: options.hints } : {}),
+      } as MindooDBAppSendPayload),
+    );
+  }
+
+  return { api, dispatch, controller, sendFile };
+}
+
+/** An item a test puts on the mock shelf. */
+export interface MockShelfInput {
+  name: string;
+  type?: string;
+  kind?: "file" | "text" | "url";
+  data: Blob | string;
+  from?: MindooDBAppIncomingSender;
+}
+
+export interface MockShelfController {
+  /** Puts items on the shelf, as the user would from another app. */
+  put(items: MockShelfInput[]): void;
+  /** What is on the shelf. */
+  items(): Array<{ name: string; type: string; kind: "file" | "text" | "url" }>;
+  /** Every `shelf.pick` the app made, oldest first. */
+  picks(): Array<{ types: string[]; multiple: boolean }>;
+  /**
+   * Which items the user picks (default: every item the app takes, or the first
+   * one for `multiple: false`); `null` = the user cancels.
+   */
+  answerPick(answer: ((items: MindooDBAppShelfItem[]) => MindooDBAppShelfItem[] | null) | null): void;
+  /** Whether picked items leave the shelf (default true, as Haven's checkbox). */
+  removeAfterPick(remove: boolean): void;
+}
+
+/** Haven's shelf as the mocks play it (`session.shelf.pick`). */
+export function createMockShelf() {
+  let shelf: MindooDBAppShelfItem[] = [];
+  const pickLog: Array<{ types: string[]; multiple: boolean }> = [];
+  let answer: ((items: MindooDBAppShelfItem[]) => MindooDBAppShelfItem[] | null) | null | undefined;
+  let removeAfter = true;
+
+  function matches(type: string, patterns: readonly string[]) {
+    return (
+      patterns.length === 0 ||
+      patterns.some((pattern) => {
+        const [pMain, pSub] = pattern.toLowerCase().split("/");
+        const [main, sub] = type.toLowerCase().split("/");
+        return (pMain === "*" || pMain === main) && (pSub === "*" || pSub === sub);
+      })
+    );
+  }
+
+  function pick(options: { types?: string[]; multiple?: boolean } = {}): MindooDBAppShelfItem[] {
+    const request = { types: (options.types ?? []).map((type) => type.toLowerCase()), multiple: options.multiple !== false };
+    pickLog.push(request);
+    const takeable = shelf.filter((item) => matches(item.type, request.types));
+    const chosen =
+      answer === null ? null : answer ? answer(takeable) : request.multiple ? takeable : takeable.slice(0, 1);
+    if (!chosen || chosen.length === 0) return [];
+    if (removeAfter) shelf = shelf.filter((item) => !chosen.includes(item));
+    return chosen;
+  }
+
+  const api: MindooDBAppShelfApi = {
+    async pick(options) {
+      return pick(options);
+    },
+  };
+
+  async function dispatch(method: string, params: unknown) {
+    if (method !== "shelf.pick") return undefined;
+    const input = (params ?? {}) as { types?: string[]; multiple?: boolean };
+    const items = pick(input);
+    return {
+      result: {
+        items: await Promise.all(
+          items.map(async (item) => ({
+            name: item.name,
+            type: item.type,
+            kind: item.kind,
+            data: new Uint8Array(await item.file.arrayBuffer()),
+            ...(item.from ? { from: item.from } : {}),
+          })),
+        ),
+      },
+    };
+  }
+
+  const controller: MockShelfController = {
+    put(items) {
+      shelf = [
+        ...items.map((input) => {
+          const type = input.type ?? (typeof input.data === "string" ? "text/plain" : input.data.type) ?? "application/octet-stream";
+          return {
+            name: input.name,
+            type: type || "application/octet-stream",
+            kind: input.kind ?? (typeof input.data === "string" ? "text" : "file"),
+            file: new File([input.data], input.name, { type }),
+            ...(input.from ? { from: { ...input.from } } : {}),
+          } satisfies MindooDBAppShelfItem;
+        }),
+        ...shelf,
+      ];
+    },
+    items: () => shelf.map((item) => ({ name: item.name, type: item.type, kind: item.kind })),
+    picks: () => pickLog.map((entry) => ({ ...entry, types: [...entry.types] })),
+    answerPick(next) {
+      answer = next;
+    },
+    removeAfterPick(remove) {
+      removeAfter = remove;
+    },
+  };
+
   return { api, dispatch, controller };
 }
 
@@ -142,6 +271,7 @@ export interface MockBridgedIncomingInput {
   /** Content another app sent: its offers by type. */
   offers?: Record<string, string>;
   from?: MindooDBAppIncomingSender;
+  hints?: MindooDBAppSendHints;
 }
 
 export interface MockIncomingBridgeController {
@@ -204,6 +334,7 @@ export function createMockIncomingBridge() {
       items,
       ...(input.offers ? { offers: { ...input.offers } } : {}),
       ...(input.from ? { from: { ...input.from } } : {}),
+      ...(input.hints ? { hints: { ...input.hints } } : {}),
     };
     return new Promise((resolve) => {
       deliveries.set(deliveryId, { info, blobs, sent: false, settle: resolve });

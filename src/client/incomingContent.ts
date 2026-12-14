@@ -114,6 +114,7 @@ export class MindooDBAppIncomingApiImpl {
       items: info.items.map((item) => this.toItem(info.deliveryId, item)),
       ...(info.offers ? { offers: { ...info.offers } } : {}),
       ...(info.from ? { from: { ...info.from } } : {}),
+      ...(info.hints ? { hints: { ...info.hints } } : {}),
     };
     let result: MindooDBAppIncomingResult;
     try {

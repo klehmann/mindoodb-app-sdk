@@ -2065,6 +2065,23 @@ export interface MindooDBAppIncomingContentInfo {
   offers?: Record<string, string>;
   /** The sending app (`source: "app"`). */
   from?: MindooDBAppIncomingSender;
+  /** What the sending app says about the content (`source: "app"`). See {@link MindooDBAppSendHints}. */
+  hints?: MindooDBAppSendHints;
+}
+
+/**
+ * What the sending app knows about the content, for the target to suggest
+ * where it goes: the people of a mail (the CRM files it with that contact),
+ * its subject. Written by the sender, so a hint, never a fact: targets show
+ * their suggestion and let the user decide.
+ */
+export interface MindooDBAppSendHints {
+  /** At most 20. */
+  people?: Array<{ email?: string; name?: string; role?: "from" | "to" | "cc" | "author" }>;
+  /** At most 200 characters. */
+  subject?: string;
+  /** ISO time the content is from, e.g. when the mail arrived. */
+  date?: string;
 }
 
 /** An item as the app's handler sees it. */
@@ -2085,6 +2102,8 @@ export interface MindooDBAppIncomingContent {
   offers?: Record<string, string>;
   /** See {@link MindooDBAppIncomingContentInfo.from}. */
   from?: MindooDBAppIncomingSender;
+  /** See {@link MindooDBAppIncomingContentInfo.hints}. */
+  hints?: MindooDBAppSendHints;
 }
 
 /** The handler's answer; Haven shows it to the user and clears the queue. */
@@ -2143,6 +2162,40 @@ export interface MindooDBAppSendTarget {
   blocker?: "multiple" | "size" | "folders";
 }
 
+/**
+ * The `targetId` of Haven's shelf ("Ablage") in {@link MindooDBAppSendApi.targets}:
+ * it takes anything, for the user to take into another app later
+ * ({@link MindooDBAppShelfApi.pick}).
+ */
+export const MINDOODB_APP_SHELF_TARGET_ID = "haven:shelf";
+
+/** An item the user took from Haven's shelf for this app. */
+export interface MindooDBAppShelfItem {
+  name: string;
+  type: string;
+  kind: "file" | "text" | "url";
+  /** The bytes; texts and links as UTF-8 text. */
+  file: File;
+  /** The app it was put on the shelf from. */
+  from?: MindooDBAppIncomingSender;
+}
+
+/**
+ * Haven's shelf ("Ablage"): files and texts the user puts aside from any app
+ * (Haven's picker or `session.apps.send` to {@link MINDOODB_APP_SHELF_TARGET_ID}),
+ * kept encrypted on this device for seven days. An app cannot list it: it asks
+ * the user to pick, e.g. Mindoo Mail's "Attach from shelf".
+ */
+export interface MindooDBAppShelfApi {
+  /**
+   * Shows Haven's shelf for the user to pick items for this app. `types` are MIME
+   * patterns the app takes (others are shown but cannot be chosen); `multiple`
+   * defaults to true. Resolves with the chosen items, `[]` when the user
+   * cancelled or on Havens without a shelf.
+   */
+  pick(options?: { types?: string[]; multiple?: boolean }): Promise<MindooDBAppShelfItem[]>;
+}
+
 /** What to send, in the shape of a drag: text offers (alternatives) and files. */
 export interface MindooDBAppSendInput {
   offers?: MindooDBAppContentOffer[];
@@ -2159,6 +2212,8 @@ export interface MindooDBAppSendInput {
   targetId?: string;
   /** The document the content comes from, passed on to the target as `from`. */
   source?: { databaseId: string; docId: string };
+  /** What the sender knows about the content (people, subject), passed on as `hints`. */
+  hints?: MindooDBAppSendHints;
   /**
    * With {@link targetId}: keep this app in front. A target that runs already
    * gets the content without being shown; one that has to start is shown while
@@ -6717,6 +6772,18 @@ export interface MindooDBAppAttachmentApi {
     options?: MindooDBAppAttachmentPreviewOptions,
   ): Promise<{ ok: true }>;
   /**
+   * "Send to …" for an attachment: Haven reads the file itself (it does not pass
+   * through the app) and sends it from this app, to `targetId` (from
+   * `session.apps.targets`, e.g. Haven's shelf {@link MINDOODB_APP_SHELF_TARGET_ID})
+   * or, without one, through Haven's picker. The preview Haven opens with
+   * {@link openPreview} offers the same as a button. Needs the `attachments` permission.
+   */
+  sendToApp(
+    docId: string,
+    attachmentName: string,
+    options?: { targetId?: string; hints?: MindooDBAppSendHints },
+  ): Promise<MindooDBAppSendResult>;
+  /**
    * Keep attachments on this device so they open without a connection, e.g.
    * a presentation for a meeting in a dead zone. Matters for databases with
    * `attachmentStorage: "onDemand"`; elsewhere files are local anyway and the
@@ -7548,6 +7615,8 @@ export interface MindooDBAppSession {
   links: MindooDBAppLinksApi;
   /** Content sent to other apps ("Send to Chat"). See {@link MindooDBAppSendApi}. */
   apps: MindooDBAppSendApi;
+  /** Haven's shelf: items the user put aside, picked for this app. See {@link MindooDBAppShelfApi}. */
+  shelf: MindooDBAppShelfApi;
   /** Ephemeral messages per database ("is typing", presence). See {@link MindooDBAppLiveApi}. */
   live: MindooDBAppLiveApi;
   /** Guests from outside the tenant in calls. See {@link MindooDBAppGuestsApi}. */

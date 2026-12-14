@@ -41,7 +41,8 @@ import { parseMindooDBFormulaBooleanExpression } from "mindoodb-view-language";
 import { MindooDBAppAgentApiImpl } from "./agentTools";
 import { MindooDBAppEmbedsClient } from "./embeds";
 import { MindooDBAppIncomingApiImpl } from "./incomingContent";
-import { MindooDBAppSendApiImpl } from "./sendToApp";
+import { cleanSendHints, MindooDBAppSendApiImpl } from "./sendToApp";
+import { MindooDBAppShelfApiImpl } from "./shelf";
 import { MindooDBAppFilesApiImpl } from "./files";
 import { MindooDBAppPdfApiImpl } from "./pdf";
 import { MindooDBAppAccountsApiImpl } from "./accounts";
@@ -150,6 +151,7 @@ import type {
   MindooDBAppSession,
   MindooDBAppShowMenuInput,
   MindooDBAppShowMenuResult,
+  MindooDBAppSendResult,
   MindooDBAppStorageApi,
   MindooDBAppScopedDocId,
   MindooDBAppViewCursorDocumentListResult,
@@ -1791,6 +1793,23 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
           revisionId: options?.revisionId,
         });
       },
+      sendToApp: async (docId, attachmentName, options) => {
+        try {
+          return await this.rpc.call<MindooDBAppSendResult>("attachments.sendToApp", {
+            databaseId: this.databaseId,
+            docId,
+            attachmentName,
+            ...(options?.targetId ? { targetId: options.targetId } : {}),
+            ...(cleanSendHints(options?.hints) ? { hints: cleanSendHints(options?.hints) } : {}),
+          });
+        } catch (error) {
+          const code = (error as { code?: unknown } | null)?.code;
+          if (code === "method-not-found" || code === "unsupported") {
+            return { status: "unavailable", message: "This Haven cannot send attachments to other apps yet." };
+          }
+          throw error;
+        }
+      },
       pin: async (docId, attachmentName) => {
         try {
           return await this.rpc.call<MindooDBAppAttachmentPinResult>("attachments.pin", {
@@ -2238,6 +2257,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
   public readonly backgroundTasks: MindooDBAppBackgroundTasksApiImpl;
   public readonly links: MindooDBAppLinksApiImpl;
   public readonly apps: MindooDBAppSendApiImpl;
+  public readonly shelf: MindooDBAppShelfApiImpl;
   public readonly live: MindooDBAppLiveApiImpl;
   public readonly guests: MindooDBAppGuestsApiImpl;
   public readonly transfer: MindooDBAppTransferApiImpl;
@@ -2300,6 +2320,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
     this.backgroundTasks = new MindooDBAppBackgroundTasksApiImpl(this.rpc);
     this.links = new MindooDBAppLinksApiImpl(this.rpc);
     this.apps = new MindooDBAppSendApiImpl(this.rpc);
+    this.shelf = new MindooDBAppShelfApiImpl(this.rpc);
     this.live = new MindooDBAppLiveApiImpl(this.rpc);
     this.guests = new MindooDBAppGuestsApiImpl(this.rpc);
     this.transfer = new MindooDBAppTransferApiImpl(this.rpc);

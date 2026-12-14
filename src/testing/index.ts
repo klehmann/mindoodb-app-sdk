@@ -69,6 +69,7 @@ import type {
   MindooDBAppIncomingItem,
   MindooDBAppIncomingResult,
   MindooDBAppIncomingSender,
+  MindooDBAppSendHints,
   MindooDBAppIncomingSource,
   MindooDBAppAttachmentApi,
   MindooDBAppAttachmentInfo,
@@ -203,7 +204,7 @@ import { assertValidMindooDBCreateIds } from "../documentIds";
 import { guardDatabase, MockForbiddenError } from "./capabilityGuard";
 import { configuredViewDefinition } from "./configuredViews";
 import { createMockAgentHost, type MockAgentHostController, type MockAgentHostOptions } from "./mockAgentTools";
-import { createMockIncomingBridge, createMockSendApps, type MockIncomingBridgeController, type MockSendAppsController } from "./mockSendApps";
+import { createMockIncomingBridge, createMockSendApps, createMockShelf, type MockShelfController, type MockIncomingBridgeController, type MockSendAppsController } from "./mockSendApps";
 import { createMockLinks, type MockLinksController } from "./mockLinks";
 import { createMockInk, type MockInkController, type MockInkOptions } from "./mockInk";
 import { createMockLive, type MockLiveController } from "./mockLive";
@@ -4497,6 +4498,10 @@ function createDatabaseHandle(
     ) {
       return { ok: true as const };
     },
+    // The mock session replaces this with one that records the send (`mock.apps.sent()`).
+    async sendToApp() {
+      return { status: "unavailable" as const, message: "This mock database is not part of a session." };
+    },
     async extractText(input) {
       const format = input.format ?? "markdown";
       const text = new TextDecoder("utf-8", { fatal: false }).decode(input.bytes);
@@ -4724,6 +4729,7 @@ type MockSessionState = {
   runBackgroundTask: (kind: string, timeoutMs?: number) => Promise<{ ok: boolean; error?: string }>;
   links: ReturnType<typeof createMockLinks>;
   sendApps: ReturnType<typeof createMockSendApps>;
+  shelf: ReturnType<typeof createMockShelf>;
   live: ReturnType<typeof createMockLive>;
   guests: ReturnType<typeof createMockGuests>;
   transfer: ReturnType<typeof createMockTransfer>;
@@ -4787,6 +4793,7 @@ function createMockSessionState(
   let incomingHandler: MindooDBAppIncomingContentHandler | null = null;
   const mockReminders = new Map<string, MindooDBAppReminder>();
   const mockSendApps = createMockSendApps();
+  const mockShelf = createMockShelf();
   const mockLinks = createMockLinks({
     appId: () => launchContext.appId,
     tenantId: () => launchContext.tenantId,
@@ -5009,6 +5016,32 @@ function createMockSessionState(
       options.automergeActor ?? MOCK_AUTOMERGE_LOCAL_ACTOR,
     );
     const databaseId = definition.info.id;
+    // "Send to …" of an attachment: read from this database, recorded like a send.
+    const attachments = created.handle.attachments;
+    attachments.sendToApp = async (docId, attachmentName, sendOptions) => {
+      const listed = (await attachments.list(docId)).find((entry) => entry.fileName === attachmentName);
+      const reader = await attachments.openReadStream(docId, attachmentName);
+      const chunks: Uint8Array[] = [];
+      try {
+        for (let chunk = await reader.read(); chunk !== null; chunk = await reader.read()) chunks.push(chunk);
+      } finally {
+        await reader.close();
+      }
+      const data = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.byteLength, 0));
+      let offset = 0;
+      for (const chunk of chunks) {
+        data.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return await mockSendApps.sendFile(
+        { name: attachmentName, type: listed?.mimeType ?? "application/octet-stream", data },
+        {
+          ...(sendOptions?.targetId ? { targetId: sendOptions.targetId } : {}),
+          ...(sendOptions?.hints ? { hints: sendOptions.hints } : {}),
+          source: { databaseId, docId },
+        },
+      );
+    };
     databaseHandles.set(
       databaseId,
       guardDatabase(
@@ -5614,6 +5647,7 @@ function createMockSessionState(
     localFiles: mockLocalFiles.api,
     links: mockLinks.api,
     apps: mockSendApps.api,
+    shelf: mockShelf.api,
     live: mockLive.api,
     guests: mockGuests.api,
     transfer: mockTransfer.api,
@@ -5875,6 +5909,7 @@ function createMockSessionState(
     },
     links: mockLinks,
     sendApps: mockSendApps,
+    shelf: mockShelf,
     live: mockLive,
     guests: mockGuests,
     transfer: mockTransfer,
@@ -6394,6 +6429,8 @@ export interface MockMindooDBAppSessionController {
   readonly links: MockLinksController;
   /** `session.apps` (sending to other apps): targets to offer, sends made. */
   readonly apps: MockSendAppsController;
+  /** Haven's shelf (`session.shelf.pick`): items to put on it, picks the app made. */
+  readonly shelf: MockShelfController;
   /** `session.live`: messages the app sent, and messages "from others". */
   readonly live: MockLiveController;
   readonly guests: MockGuestsController;
@@ -6679,6 +6716,7 @@ export function createMockMindooDBAppSession(
     runBackgroundTask: state.runBackgroundTask,
     links: state.links.controller,
     apps: state.sendApps.controller,
+    shelf: state.shelf.controller,
     live: state.live.controller,
     guests: state.guests.controller,
     transfer: state.transfer.controller,
@@ -6910,6 +6948,8 @@ export interface FakeBridgeHostController {
   readonly links: MockLinksController;
   /** `session.apps` (sending to other apps): targets to offer, sends made. */
   readonly apps: MockSendAppsController;
+  /** Haven's shelf (`session.shelf.pick`): items to put on it, picks the app made. */
+  readonly shelf: MockShelfController;
   /** Content handed to the app over the bridge (`session.onIncomingContent`), with `offers`, `from` and the reply. */
   readonly incoming: MockIncomingBridgeController;
   /** `session.live`: messages the app sent, and messages "from others". */
@@ -8115,6 +8155,17 @@ export function createFakeBridgeHost(
                 ? params.mimeType
                 : undefined,
           });
+      case "attachments.sendToApp":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .attachments.sendToApp(
+            String(params.docId),
+            String(params.attachmentName),
+            {
+              ...(typeof params.targetId === "string" ? { targetId: params.targetId } : {}),
+              ...(params.hints ? { hints: params.hints as MindooDBAppSendHints } : {}),
+            },
+          );
       case "attachments.openPreview":
         return await state
           .getDatabase(String(params.databaseId))
@@ -8577,6 +8628,11 @@ export function createFakeBridgeHost(
           succeed(appsResult.result);
           return;
         }
+        const shelfResult = await state.shelf.dispatch(message.method, message.params);
+        if (shelfResult) {
+          succeed(shelfResult.result);
+          return;
+        }
         const incomingResult = await incomingBridge.dispatch(message.method, message.params, (pushed) => {
           port.postMessage(pushed);
           return true;
@@ -8668,6 +8724,7 @@ export function createFakeBridgeHost(
     agent: agentHost.controller,
     links: state.links.controller,
     apps: state.sendApps.controller,
+    shelf: state.shelf.controller,
     incoming: incomingBridge.controller,
     live: state.live.controller,
     guests: state.guests.controller,

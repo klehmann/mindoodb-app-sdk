@@ -759,6 +759,34 @@ const result = await session.apps.open({
 - Not installed: Haven asks the user whether to install it, from the App Store when it lists an app at that address, else from `installUrl` (Haven reads the definition there itself and shows what the app would get). It installs only an app with that `appId`, never without asking, and opens it afterwards (`installed`). The user's no is `declined`.
 - In tests, `mock.apps.opened()` lists the calls and `mock.apps.answerOpen()` sets the answer (default `opened`).
 
+#### Hints for the target
+
+`send({ hints })` (and `attachments.sendToApp(docId, name, { hints })`) tells the target what the sender knows about the content: `people` (email, name, role `from`/`to`/`cc`/`author`), `subject`, `date`. The target gets them as `content.hints`, e.g. the CRM suggests the contact a mail attachment came from. They come from the sending app, so targets suggest from them and let the user decide.
+
+#### Attachments: "Send to …"
+
+Haven's attachment preview (`attachments.openPreview`) has a **Send to …** button: the file goes to another app or to Haven's shelf, from this app, without any code in the app. For an app's own attachment list (a context menu, a row button) there is `attachments.sendToApp`: Haven reads the file itself, so the bytes never pass through the app.
+
+```ts
+// Offer the apps that take this type, plus Haven's shelf (targetId MINDOODB_APP_SHELF_TARGET_ID)
+const targets = await session.apps.targets({ files: [{ type: attachment.mimeType }] });
+const result = await db.attachments.sendToApp(docId, attachment.fileName, { targetId: targets[0]?.targetId });
+// without targetId Haven shows its picker
+```
+
+#### Haven's shelf ("Ablage")
+
+The shelf holds files, texts and links the user puts aside, to take them into another app later: attachments gathered from several apps for one mail, a document for a chat. Haven keeps it per identity, encrypted, on this device, for seven days (at most 100 items and 200 MB). Anything can go on it: Haven's send-to-app picker always offers it, and `session.apps.targets()` lists it as the target `MINDOODB_APP_SHELF_TARGET_ID` (`"haven:shelf"`). The user sees it in Haven's top bar while something is on it.
+
+An app cannot list the shelf. It asks the user to pick from it:
+
+```ts
+const items = await session.shelf.pick({ types: ["*/*"] }); // [] when cancelled or on older Havens
+for (const item of items) await attachFile(item.file, { from: item.from?.label });
+```
+
+`types` are MIME patterns the app takes (other items are shown but cannot be chosen), `multiple` defaults to `true`. Each item has `name`, `type`, `kind` (`file`, `text`, `url`), the bytes as `file` and the app it came from in `from`. By default the picked items leave the shelf; the user can keep them. In tests: `mock.shelf.put([...])`, `mock.shelf.picks()`, `mock.shelf.answerPick(fn | null)`, `mock.shelf.removeAfterPick(false)`, and `attachments.sendToApp` sends show up in `mock.apps.sent()` (mock databases need `methods: { attachments: createMemoryAttachments() }` for real bytes).
+
 ### Quick actions (iOS Shortcuts, Action Button, Siri)
 
 An app can offer a few actions that run from outside Haven. In Haven's iOS app they appear in Shortcuts as "Run Haven action", so the user can put "Start timer" or "New task" on the iPhone's Action Button, ask Siri, or build their own shortcut around it. Declare them in `haven-app.json`:
