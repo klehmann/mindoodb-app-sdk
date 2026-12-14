@@ -55,7 +55,7 @@ describe("bindShelfContextMenu", () => {
     const session = await mock.bridge.connect();
     const element = document.createElement("div");
     document.body.append(element);
-    let selection: { text: string; html?: string; offers?: Array<{ type: string; data: string }> } | null = {
+    let selection: { text: string; html?: string; markdown?: string; offers?: Array<{ type: string; data: string }> } | null = {
       text: "Knoten A",
       html: "<p>Knoten A</p>",
       offers: [{ type: VEGA, data: '{"id":"a"}' }],
@@ -157,6 +157,21 @@ describe("bindShelfContextMenu", () => {
     const off = await setup({ write: false });
     expect(off.bound.active).toBe(false);
     expect(rightClick(off.element).defaultPrevented).toBe(false);
+  });
+
+  it("carries Markdown along with the clipboard and hands it back on paste", async () => {
+    const { mock, element, inserted, select } = await setup();
+    select({ text: "Hallo Welt", markdown: "Hallo **Welt**" });
+    rightClick(element);
+    await flush();
+    mock.menus.select("haven.clipboard.copy");
+    await flush();
+    expect(mock.clipboard.contents()).toEqual({ text: "Hallo Welt", offers: [{ type: "text/markdown", data: "Hallo **Welt**" }] });
+    rightClick(element);
+    await flush();
+    mock.menus.select("haven.clipboard.paste");
+    await flush();
+    expect(inserted[0]).toMatchObject({ text: "Hallo Welt", markdown: "Hallo **Welt**", source: "clipboard" });
   });
 
   it("names Cut, Copy and Paste in Haven's languages", () => {

@@ -54,6 +54,8 @@ export interface BoundShelfContextMenu {
   dispose(): void;
 }
 
+const MARKDOWN = "text/markdown";
+
 const ITEM = {
   cut: "haven.clipboard.cut",
   copy: "haven.clipboard.copy",
@@ -101,11 +103,15 @@ export async function bindShelfContextMenu(
       { id: ITEM.pasteFromShelf, label: shelf.paste, enabled: editable },
       ...(extra.length ? [{ separator: true } as const, ...extra] : []),
     ];
+    // Markdown travels as an offer: the system clipboard has no place for it.
+    const offers = hasSelection
+      ? [...(selection!.markdown ? [{ type: MARKDOWN, data: selection!.markdown }] : []), ...(selection!.offers ?? [])]
+      : [];
     const clipboard: MindooDBAppClipboardContent | undefined = hasSelection
       ? {
           text: selection!.text,
           ...(selection!.html ? { html: selection!.html } : {}),
-          ...(selection!.offers?.length ? { offers: selection!.offers } : {}),
+          ...(offers.length ? { offers } : {}),
         }
       : undefined;
     const result = await session.menus.show({
@@ -134,7 +140,8 @@ export async function bindShelfContextMenu(
           const content =
             result.clipboard?.status === "read" ? result.clipboard.content : await session.clipboard.read();
           if (content?.text || content?.html) {
-            await options.insert({ ...content, source: "clipboard" });
+            const markdown = content.offers?.find((offer) => offer.type === MARKDOWN)?.data;
+            await options.insert({ ...content, ...(markdown ? { markdown } : {}), source: "clipboard" });
           } else if (result.clipboard?.status === "failed") {
             report(result.clipboard.message ?? "The clipboard could not be read.");
           }
