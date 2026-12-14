@@ -7,6 +7,7 @@ import {
   type MindooDBAppShelfSnippet,
   type MindooDBAppShelfSnippetInput,
 } from "../types";
+import { cleanClipboardOffers } from "./clipboard";
 import type { PortRpcClient } from "./portRpcClient";
 
 /** An item of `shelf.pick` as it crosses the bridge. */
@@ -60,6 +61,7 @@ export function toShelfSnippets(value: unknown): MindooDBAppShelfSnippet[] {
         text: body,
         ...(text(entry.html) !== undefined ? { html: text(entry.html)! } : {}),
         ...(text(entry.markdown) !== undefined ? { markdown: text(entry.markdown)! } : {}),
+        ...(cleanClipboardOffers(entry.offers) ? { offers: cleanClipboardOffers(entry.offers)! } : {}),
         pinned: entry.pinned === true,
         ...(from && typeof from.appId === "string" && typeof from.label === "string" ? { from: { ...from } } : {}),
       },
@@ -76,10 +78,11 @@ export function cleanShelfSnippet(snippet: MindooDBAppShelfSnippetInput): Mindoo
     text: snippet.text,
     ...(typeof snippet.html === "string" && snippet.html ? { html: snippet.html } : {}),
     ...(typeof snippet.markdown === "string" && snippet.markdown ? { markdown: snippet.markdown } : {}),
+    ...(cleanClipboardOffers(snippet.offers) ? { offers: cleanClipboardOffers(snippet.offers)! } : {}),
     ...(typeof snippet.title === "string" && snippet.title.trim() ? { title: snippet.title.trim().slice(0, 200) } : {}),
   };
   const encoder = new TextEncoder();
-  const bytes = [clean.text, clean.html ?? "", clean.markdown ?? ""].reduce((total, part) => total + encoder.encode(part).byteLength, 0);
+  const bytes = [clean.text, clean.html ?? "", clean.markdown ?? "", ...(clean.offers ?? []).map((offer) => offer.data)].reduce((total, part) => total + encoder.encode(part).byteLength, 0);
   if (bytes > MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES) {
     throw new RangeError(`The snippet is larger than ${MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES} bytes.`);
   }

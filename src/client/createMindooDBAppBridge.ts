@@ -42,6 +42,7 @@ import { MindooDBAppAgentApiImpl } from "./agentTools";
 import { MindooDBAppEmbedsClient } from "./embeds";
 import { MindooDBAppIncomingApiImpl } from "./incomingContent";
 import { cleanSendHints, MindooDBAppSendApiImpl } from "./sendToApp";
+import { MindooDBAppClipboardApiImpl } from "./clipboard";
 import { MindooDBAppShelfApiImpl } from "./shelf";
 import { MindooDBAppFilesApiImpl } from "./files";
 import { MindooDBAppPdfApiImpl } from "./pdf";
@@ -2245,6 +2246,7 @@ class MindooDBAppDragApiImpl implements MindooDBAppDragApi {
 
 class MindooDBAppSessionImpl implements MindooDBAppSession {
   public readonly menus: MindooDBAppMenuApi;
+  public readonly clipboard: MindooDBAppClipboardApiImpl;
   public readonly keys: MindooDBAppKeysApi;
   public readonly drag: MindooDBAppDragApiImpl;
   public readonly storage: MindooDBAppStorageApi;
@@ -2321,6 +2323,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
     this.links = new MindooDBAppLinksApiImpl(this.rpc);
     this.apps = new MindooDBAppSendApiImpl(this.rpc);
     this.shelf = new MindooDBAppShelfApiImpl(this.rpc);
+    this.clipboard = new MindooDBAppClipboardApiImpl(this.rpc);
     this.live = new MindooDBAppLiveApiImpl(this.rpc);
     this.guests = new MindooDBAppGuestsApiImpl(this.rpc);
     this.transfer = new MindooDBAppTransferApiImpl(this.rpc);

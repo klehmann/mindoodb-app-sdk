@@ -143,6 +143,8 @@ import type {
   MindooDBAppDragStartInput,
   MindooDBAppDragStartResult,
   MindooDBAppMenuApi,
+  MindooDBAppMenuCommandItem,
+  MindooDBAppMenuItem,
   MindooDBAppNotifyInput,
   MindooDBAppBridgeHostFocusChangedMessage,
   MindooDBAppBridgeFloatingChangedMessage,
@@ -204,7 +206,7 @@ import { assertValidMindooDBCreateIds } from "../documentIds";
 import { guardDatabase, MockForbiddenError } from "./capabilityGuard";
 import { configuredViewDefinition } from "./configuredViews";
 import { createMockAgentHost, type MockAgentHostController, type MockAgentHostOptions } from "./mockAgentTools";
-import { createMockIncomingBridge, createMockSendApps, createMockShelf, type MockShelfController, type MockIncomingBridgeController, type MockSendAppsController } from "./mockSendApps";
+import { createMockClipboard, createMockIncomingBridge, createMockSendApps, createMockShelf, type MockClipboardController, type MockShelfController, type MockIncomingBridgeController, type MockSendAppsController } from "./mockSendApps";
 import { createMockLinks, type MockLinksController } from "./mockLinks";
 import { createMockInk, type MockInkController, type MockInkOptions } from "./mockInk";
 import { createMockLive, type MockLiveController } from "./mockLive";
@@ -4730,6 +4732,8 @@ type MockSessionState = {
   links: ReturnType<typeof createMockLinks>;
   sendApps: ReturnType<typeof createMockSendApps>;
   shelf: ReturnType<typeof createMockShelf>;
+  clipboard: ReturnType<typeof createMockClipboard>;
+  menusController: MockMenusController;
   live: ReturnType<typeof createMockLive>;
   guests: ReturnType<typeof createMockGuests>;
   transfer: ReturnType<typeof createMockTransfer>;
@@ -4794,6 +4798,7 @@ function createMockSessionState(
   const mockReminders = new Map<string, MindooDBAppReminder>();
   const mockSendApps = createMockSendApps();
   const mockShelf = createMockShelf();
+  const mockClipboard = createMockClipboard();
   const mockLinks = createMockLinks({
     appId: () => launchContext.appId,
     tenantId: () => launchContext.tenantId,
@@ -4986,14 +4991,16 @@ function createMockSessionState(
     },
   };
 
+  let activeMenuInput: MindooDBAppShowMenuInput | null = null;
   const menus: MindooDBAppMenuApi = {
-    async show(_input: MindooDBAppShowMenuInput) {
+    async show(input: MindooDBAppShowMenuInput) {
       if (activeMenuResolve) {
         activeMenuResolve({
           action: "dismissed",
           reason: "replaced",
         });
       }
+      activeMenuInput = input;
       return await new Promise<MindooDBAppShowMenuResult>((resolve) => {
         activeMenuResolve = resolve;
       });
@@ -5004,6 +5011,43 @@ function createMockSessionState(
         reason: "hide",
       });
       activeMenuResolve = null;
+      activeMenuInput = null;
+    },
+  };
+
+  /** Finds a command item in a (nested) menu. */
+  function findMenuItem(items: readonly MindooDBAppMenuItem[], itemId: string): MindooDBAppMenuCommandItem | null {
+    for (const item of items) {
+      if ("separator" in item) continue;
+      if (item.id === itemId) return item;
+      const nested = item.items ? findMenuItem(item.items, itemId) : null;
+      if (nested) return nested;
+    }
+    return null;
+  }
+
+  const menusController: MockMenusController = {
+    current: () => activeMenuInput,
+    select(itemId) {
+      const input = activeMenuInput;
+      const resolve = activeMenuResolve;
+      if (!input || !resolve) throw new Error("No menu is open.");
+      const item = findMenuItem(input.items, itemId);
+      if (!item) throw new Error(`The open menu has no item "${itemId}".`);
+      if (item.enabled === false) throw new Error(`The menu item "${itemId}" is disabled.`);
+      activeMenuResolve = null;
+      activeMenuInput = null;
+      resolve({
+        action: "selected",
+        itemId,
+        ...(item.clipboard ? { clipboard: mockClipboard.menuOutcome(item.clipboard, input.clipboard) } : {}),
+      });
+    },
+    dismiss() {
+      const resolve = activeMenuResolve;
+      activeMenuResolve = null;
+      activeMenuInput = null;
+      resolve?.({ action: "dismissed", reason: "outside_click" });
     },
   };
 
@@ -5648,6 +5692,7 @@ function createMockSessionState(
     links: mockLinks.api,
     apps: mockSendApps.api,
     shelf: mockShelf.api,
+    clipboard: mockClipboard.api,
     live: mockLive.api,
     guests: mockGuests.api,
     transfer: mockTransfer.api,
@@ -5910,6 +5955,8 @@ function createMockSessionState(
     links: mockLinks,
     sendApps: mockSendApps,
     shelf: mockShelf,
+    clipboard: mockClipboard,
+    menusController,
     live: mockLive,
     guests: mockGuests,
     transfer: mockTransfer,
@@ -6325,6 +6372,16 @@ export function generateDirectoryUsers(
   );
 }
 
+/** Haven's menu in tests: what the app asked to show, and the user's choice. */
+export interface MockMenusController {
+  /** The open menu's request, or `null`. */
+  current(): MindooDBAppShowMenuInput | null;
+  /** The user picks an item; items with `clipboard` act on {@link MockClipboardController} like Haven. */
+  select(itemId: string): void;
+  /** The user clicks outside. */
+  dismiss(): void;
+}
+
 export interface MockMindooDBAppSessionController {
   bridge: MindooDBAppBridge;
   session: MindooDBAppSession;
@@ -6431,6 +6488,10 @@ export interface MockMindooDBAppSessionController {
   readonly apps: MockSendAppsController;
   /** Haven's shelf (`session.shelf.pick`): items to put on it, picks the app made. */
   readonly shelf: MockShelfController;
+  /** `session.clipboard` and menu items with `clipboard`: status, contents, writes. */
+  readonly clipboard: MockClipboardController;
+  /** Haven's menu (`session.menus.show`): what is open, and the user's choice. */
+  readonly menus: MockMenusController;
   /** `session.live`: messages the app sent, and messages "from others". */
   readonly live: MockLiveController;
   readonly guests: MockGuestsController;
@@ -6717,6 +6778,8 @@ export function createMockMindooDBAppSession(
     links: state.links.controller,
     apps: state.sendApps.controller,
     shelf: state.shelf.controller,
+    clipboard: state.clipboard.controller,
+    menus: state.menusController,
     live: state.live.controller,
     guests: state.guests.controller,
     transfer: state.transfer.controller,
@@ -6950,6 +7013,10 @@ export interface FakeBridgeHostController {
   readonly apps: MockSendAppsController;
   /** Haven's shelf (`session.shelf.pick`): items to put on it, picks the app made. */
   readonly shelf: MockShelfController;
+  /** `session.clipboard` and menu items with `clipboard`: status, contents, writes. */
+  readonly clipboard: MockClipboardController;
+  /** Haven's menu (`session.menus.show`): what is open, and the user's choice. */
+  readonly menus: MockMenusController;
   /** Content handed to the app over the bridge (`session.onIncomingContent`), with `offers`, `from` and the reply. */
   readonly incoming: MockIncomingBridgeController;
   /** `session.live`: messages the app sent, and messages "from others". */
@@ -8633,6 +8700,11 @@ export function createFakeBridgeHost(
           succeed(shelfResult.result);
           return;
         }
+        const clipboardResult = await state.clipboard.dispatch(message.method, message.params);
+        if (clipboardResult) {
+          succeed(clipboardResult.result);
+          return;
+        }
         const incomingResult = await incomingBridge.dispatch(message.method, message.params, (pushed) => {
           port.postMessage(pushed);
           return true;
@@ -8725,6 +8797,8 @@ export function createFakeBridgeHost(
     links: state.links.controller,
     apps: state.sendApps.controller,
     shelf: state.shelf.controller,
+    clipboard: state.clipboard.controller,
+    menus: state.menusController,
     incoming: incomingBridge.controller,
     live: state.live.controller,
     guests: state.guests.controller,
