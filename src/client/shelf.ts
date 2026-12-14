@@ -1,4 +1,12 @@
-import type { MindooDBAppIncomingSender, MindooDBAppShelfApi, MindooDBAppShelfItem } from "../types";
+import {
+  MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES,
+  type MindooDBAppIncomingSender,
+  type MindooDBAppShelfApi,
+  type MindooDBAppShelfItem,
+  type MindooDBAppShelfPutResult,
+  type MindooDBAppShelfSnippet,
+  type MindooDBAppShelfSnippetInput,
+} from "../types";
 import type { PortRpcClient } from "./portRpcClient";
 
 /** An item of `shelf.pick` as it crosses the bridge. */
@@ -37,6 +45,47 @@ export function toShelfItems(items: readonly MindooDBAppShelfPickPayloadItem[]):
   }));
 }
 
+/** A snippet from Haven, checked: anything malformed is dropped. */
+export function toShelfSnippets(value: unknown): MindooDBAppShelfSnippet[] {
+  if (!Array.isArray(value)) return [];
+  const text = (entry: unknown) => (typeof entry === "string" ? entry : undefined);
+  return value.flatMap((raw): MindooDBAppShelfSnippet[] => {
+    const entry = (raw ?? {}) as Record<string, unknown>;
+    const body = text(entry.text);
+    if (body === undefined) return [];
+    const from = entry.from as MindooDBAppIncomingSender | undefined;
+    return [
+      {
+        title: text(entry.title) ?? "",
+        text: body,
+        ...(text(entry.html) !== undefined ? { html: text(entry.html)! } : {}),
+        ...(text(entry.markdown) !== undefined ? { markdown: text(entry.markdown)! } : {}),
+        pinned: entry.pinned === true,
+        ...(from && typeof from.appId === "string" && typeof from.label === "string" ? { from: { ...from } } : {}),
+      },
+    ];
+  });
+}
+
+/** The snippet as it goes to Haven; throws when it is not one. */
+export function cleanShelfSnippet(snippet: MindooDBAppShelfSnippetInput): MindooDBAppShelfSnippetInput {
+  if (!snippet || typeof snippet.text !== "string") {
+    throw new TypeError("shelf.put needs a snippet with text.");
+  }
+  const clean: MindooDBAppShelfSnippetInput = {
+    text: snippet.text,
+    ...(typeof snippet.html === "string" && snippet.html ? { html: snippet.html } : {}),
+    ...(typeof snippet.markdown === "string" && snippet.markdown ? { markdown: snippet.markdown } : {}),
+    ...(typeof snippet.title === "string" && snippet.title.trim() ? { title: snippet.title.trim().slice(0, 200) } : {}),
+  };
+  const encoder = new TextEncoder();
+  const bytes = [clean.text, clean.html ?? "", clean.markdown ?? ""].reduce((total, part) => total + encoder.encode(part).byteLength, 0);
+  if (bytes > MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES) {
+    throw new RangeError(`The snippet is larger than ${MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES} bytes.`);
+  }
+  return clean;
+}
+
 /** `session.shelf`: the user picks items from Haven's shelf for this app. */
 export class MindooDBAppShelfApiImpl implements MindooDBAppShelfApi {
   constructor(private readonly rpc: PortRpcClient) {}
@@ -53,6 +102,28 @@ export class MindooDBAppShelfApiImpl implements MindooDBAppShelfApi {
         // An older Haven has no shelf.
         return [];
       }
+      throw error;
+    }
+  }
+
+  async put(snippet: MindooDBAppShelfSnippetInput): Promise<MindooDBAppShelfPutResult> {
+    const clean = cleanShelfSnippet(snippet);
+    try {
+      const result = await this.rpc.call<{ status?: string; message?: string } | null>("shelf.put", { snippet: clean });
+      if (result?.status === "accepted") return { status: "accepted" };
+      return { status: "rejected", ...(typeof result?.message === "string" ? { message: result.message } : {}) };
+    } catch (error) {
+      if (isUnknownMethod(error)) return { status: "unavailable" };
+      throw error;
+    }
+  }
+
+  async pickText(options: { multiple?: boolean } = {}): Promise<MindooDBAppShelfSnippet[]> {
+    try {
+      const result = await this.rpc.call<{ snippets?: unknown } | null>("shelf.pickText", { multiple: options.multiple === true });
+      return toShelfSnippets(result?.snippets);
+    } catch (error) {
+      if (isUnknownMethod(error)) return [];
       throw error;
     }
   }

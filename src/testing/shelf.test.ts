@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createMindooDBAppBridge } from "../client/createMindooDBAppBridge";
-import { MINDOODB_APP_SHELF_TARGET_ID } from "../types";
+import { MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES, MINDOODB_APP_SHELF_TARGET_ID, mindooDBAppShelfMenuLabels } from "../types";
 import { createFakeBridgeHost, createMemoryAttachments, createMockMindooDBAppSession } from "./index";
 
 const databases = () => [
@@ -71,5 +71,47 @@ describe("session.shelf and attachments.sendToApp", () => {
     } finally {
       host.dispose();
     }
+  });
+
+  it("puts text snippets on the shelf and picks them for pasting (Level 1)", async () => {
+    const mock = createMockMindooDBAppSession({ databases: databases() });
+    const session = await mock.bridge.connect();
+    expect(await session.shelf.pickText()).toEqual([]);
+    expect(await session.shelf.put({ text: "Kind regards\nAnna", html: "<p>Kind regards<br>Anna</p>" })).toEqual({ status: "accepted" });
+    mock.shelf.putSnippet({ text: "IBAN DE00 1234", title: "Bank details", pinned: true, from: { appId: "mindoodb-app-invoice", label: "Invoice" } });
+    expect(mock.shelf.snippets().map((snippet) => [snippet.title, snippet.pinned])).toEqual([
+      ["Bank details", true],
+      ["Kind regards", false],
+    ]);
+    const [first] = await session.shelf.pickText();
+    expect(first).toMatchObject({ title: "Bank details", text: "IBAN DE00 1234", pinned: true, from: { label: "Invoice" } });
+    mock.shelf.answerPickText((all) => all.filter((snippet) => snippet.html));
+    expect((await session.shelf.pickText({ multiple: true })).map((snippet) => snippet.html)).toEqual(["<p>Kind regards<br>Anna</p>"]);
+    mock.shelf.answerPickText(null);
+    expect(await session.shelf.pickText()).toEqual([]);
+    expect(mock.shelf.textPicks()).toEqual([{ multiple: false }, { multiple: false }, { multiple: true }, { multiple: false }]);
+    // Snippets stay on the shelf.
+    expect(mock.shelf.snippets()).toHaveLength(2);
+    await expect(session.shelf.put({ text: "x".repeat(MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES + 1) })).rejects.toThrow(RangeError);
+  });
+
+  it("puts and picks snippets over the bridge (Level 2)", async () => {
+    const host = createFakeBridgeHost({ databases: databases() });
+    host.install();
+    try {
+      const session = await createMindooDBAppBridge().connect();
+      expect(await session.shelf.put({ text: "Hello", markdown: "**Hello**", title: "  Greeting " })).toEqual({ status: "accepted" });
+      expect(host.shelf.snippets()).toEqual([{ title: "Greeting", text: "Hello", markdown: "**Hello**", pinned: false }]);
+      expect(await session.shelf.pickText()).toEqual([{ title: "Greeting", text: "Hello", markdown: "**Hello**", pinned: false }]);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it("names the menu items in Haven's words", () => {
+    expect(mindooDBAppShelfMenuLabels("de-DE")).toEqual({ put: "In die Ablage legen", paste: "Aus Ablage einfügen …" });
+    expect(mindooDBAppShelfMenuLabels("pt")).toEqual({ put: "Put on shelf", paste: "Paste from shelf…" });
+    expect(mindooDBAppShelfMenuLabels(undefined).put).toBe("Put on shelf");
+    expect(mindooDBAppShelfMenuLabels("nn-NO").put).toBe("Legg på hyllen");
   });
 });

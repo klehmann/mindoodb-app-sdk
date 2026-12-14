@@ -10,6 +10,7 @@
  * @module mockSendApps
  */
 import { replyOffers } from "../client/incomingContent";
+import { cleanShelfSnippet, toShelfSnippets } from "../client/shelf";
 import { toSendPayload, type MindooDBAppSendPayload } from "../client/sendToApp";
 import type {
   MindooDBAppBridgeIncomingContentMessage,
@@ -30,6 +31,8 @@ import type {
   MindooDBAppSendTargetQuery,
   MindooDBAppShelfApi,
   MindooDBAppShelfItem,
+  MindooDBAppShelfSnippet,
+  MindooDBAppShelfSnippetInput,
 } from "../types";
 
 /** A send the app made, with its files' bytes. */
@@ -178,6 +181,17 @@ export interface MockShelfController {
   answerPick(answer: ((items: MindooDBAppShelfItem[]) => MindooDBAppShelfItem[] | null) | null): void;
   /** Whether picked items leave the shelf (default true, as Haven's checkbox). */
   removeAfterPick(remove: boolean): void;
+  /** Text snippets on the shelf, newest first: the app's `shelf.put` and the test's {@link putSnippet}. */
+  snippets(): MindooDBAppShelfSnippet[];
+  /** Puts a snippet on the shelf, as the user would from another app. */
+  putSnippet(snippet: MindooDBAppShelfSnippetInput & { pinned?: boolean; from?: MindooDBAppIncomingSender }): void;
+  /** Every `shelf.pickText` the app made, oldest first. */
+  textPicks(): Array<{ multiple: boolean }>;
+  /**
+   * Which snippets the user picks in `shelf.pickText` (default: the newest one,
+   * or all for `multiple: true`); `null` = the user cancels.
+   */
+  answerPickText(answer: ((snippets: MindooDBAppShelfSnippet[]) => MindooDBAppShelfSnippet[] | null) | null): void;
 }
 
 /** Haven's shelf as the mocks play it (`session.shelf.pick`). */
@@ -209,13 +223,46 @@ export function createMockShelf() {
     return chosen;
   }
 
+  let snippets: MindooDBAppShelfSnippet[] = [];
+  const textPickLog: Array<{ multiple: boolean }> = [];
+  let textAnswer: ((snippets: MindooDBAppShelfSnippet[]) => MindooDBAppShelfSnippet[] | null) | null | undefined;
+
+  function putSnippet(input: MindooDBAppShelfSnippetInput & { pinned?: boolean; from?: MindooDBAppIncomingSender }) {
+    const clean = cleanShelfSnippet(input);
+    const [snippet] = toShelfSnippets([
+      { ...clean, title: clean.title ?? clean.text.split("\n")[0]!.trim().slice(0, 80), pinned: input.pinned === true, from: input.from },
+    ]);
+    snippets = [snippet!, ...snippets];
+  }
+
+  function pickText(options: { multiple?: boolean } = {}): MindooDBAppShelfSnippet[] {
+    const multiple = options.multiple === true;
+    textPickLog.push({ multiple });
+    const chosen = textAnswer === null ? null : textAnswer ? textAnswer(snippets) : multiple ? snippets : snippets.slice(0, 1);
+    return (chosen ?? []).map((snippet) => ({ ...snippet }));
+  }
+
   const api: MindooDBAppShelfApi = {
     async pick(options) {
       return pick(options);
     },
+    async put(snippet) {
+      putSnippet(snippet);
+      return { status: "accepted" };
+    },
+    async pickText(options) {
+      return pickText(options);
+    },
   };
 
   async function dispatch(method: string, params: unknown) {
+    if (method === "shelf.put") {
+      putSnippet(((params ?? {}) as { snippet: MindooDBAppShelfSnippetInput }).snippet);
+      return { result: { status: "accepted" } };
+    }
+    if (method === "shelf.pickText") {
+      return { result: { snippets: pickText((params ?? {}) as { multiple?: boolean }) } };
+    }
     if (method !== "shelf.pick") return undefined;
     const input = (params ?? {}) as { types?: string[]; multiple?: boolean };
     const items = pick(input);
@@ -257,6 +304,12 @@ export function createMockShelf() {
     },
     removeAfterPick(remove) {
       removeAfter = remove;
+    },
+    snippets: () => snippets.map((snippet) => ({ ...snippet })),
+    putSnippet,
+    textPicks: () => textPickLog.map((entry) => ({ ...entry })),
+    answerPickText(next) {
+      textAnswer = next;
     },
   };
 

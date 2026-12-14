@@ -776,7 +776,7 @@ const result = await db.attachments.sendToApp(docId, attachment.fileName, { targ
 
 #### Haven's shelf ("Ablage")
 
-The shelf holds files, texts and links the user puts aside, to take them into another app later: attachments gathered from several apps for one mail, a document for a chat. Haven keeps it per identity, encrypted, on this device, for seven days (at most 100 items and 200 MB). Anything can go on it: Haven's send-to-app picker always offers it, and `session.apps.targets()` lists it as the target `MINDOODB_APP_SHELF_TARGET_ID` (`"haven:shelf"`). The user sees it in Haven's top bar while something is on it.
+The shelf holds files, texts and links the user puts aside, to take them into another app later: attachments gathered from several apps for one mail, a document for a chat, a text snippet for a reply. Haven keeps it per identity in a personal database, encrypted and synced to the user's devices; items leave after seven days unless the user pins them (at most 100 items and 200 MB). Taken-off items are purged, not just deleted. Anything can go on it: Haven's send-to-app picker always offers it, and `session.apps.targets()` lists it as the target `MINDOODB_APP_SHELF_TARGET_ID` (`"haven:shelf"`). The user opens it from Haven's top bar.
 
 An app cannot list the shelf. It asks the user to pick from it:
 
@@ -786,6 +786,26 @@ for (const item of items) await attachFile(item.file, { from: item.from?.label }
 ```
 
 `types` are MIME patterns the app takes (other items are shown but cannot be chosen), `multiple` defaults to `true`. Each item has `name`, `type`, `kind` (`file`, `text`, `url`), the bytes as `file` and the app it came from in `from`. By default the picked items leave the shelf; the user can keep them. In tests: `mock.shelf.put([...])`, `mock.shelf.picks()`, `mock.shelf.answerPick(fn | null)`, `mock.shelf.removeAfterPick(false)`, and `attachments.sendToApp` sends show up in `mock.apps.sent()` (mock databases need `methods: { attachments: createMemoryAttachments() }` for real bytes).
+
+##### Text snippets: "Put on shelf" and "Paste from shelf…"
+
+Editors can offer two context-menu items for text: the selection goes on the shelf, and a snippet comes back from Haven's picker. The labels come from the SDK, so they read the same in every app:
+
+```ts
+import { mindooDBAppShelfMenuLabels } from "mindoodb-app-sdk";
+
+const labels = mindooDBAppShelfMenuLabels(launchContext.locale); // { put: "Put on shelf", paste: "Paste from shelf…" }
+
+// "Put on shelf": the selection in every format the app has
+await session.shelf.put({ text: selection.text, html: selection.html, markdown: selection.markdown });
+// { status: "accepted" } (Haven confirms it), "rejected" (with message), or "unavailable" on older Havens
+
+// "Paste from shelf…": Haven shows the text snippets; they stay on the shelf
+const [snippet] = await session.shelf.pickText(); // [] when cancelled
+if (snippet) insert(snippet.html ?? snippet.markdown ?? snippet.text);
+```
+
+A snippet is at most `MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES` (1 MB, all formats together); `title` is optional (Haven uses the first line). Picked snippets carry `title`, `text`, `html?`, `markdown?`, `pinned` and `from`. Pinned snippets are text modules the user keeps. In tests: `mock.shelf.putSnippet({...})`, `mock.shelf.snippets()`, `mock.shelf.textPicks()`, `mock.shelf.answerPickText(fn | null)`.
 
 ### Quick actions (iOS Shortcuts, Action Button, Siri)
 

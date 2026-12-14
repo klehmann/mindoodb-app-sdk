@@ -2180,11 +2180,51 @@ export interface MindooDBAppShelfItem {
   from?: MindooDBAppIncomingSender;
 }
 
+/** Largest text snippet for the shelf: `text`, `html` and `markdown` together, in UTF-8 bytes. */
+export const MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES = 1024 * 1024;
+
 /**
- * Haven's shelf ("Ablage"): files and texts the user puts aside from any app
- * (Haven's picker or `session.apps.send` to {@link MINDOODB_APP_SHELF_TARGET_ID}),
- * kept encrypted on this device for seven days. An app cannot list it: it asks
- * the user to pick, e.g. Mindoo Mail's "Attach from shelf".
+ * A text snippet to put on the shelf: the selection in every format the app
+ * has, so a target that understands formatting gets it ({@link MindooDBAppShelfApi.put}).
+ */
+export interface MindooDBAppShelfSnippetInput {
+  /** Plain text; required, it is what every target can take. */
+  text: string;
+  /** The same as HTML (rich text editors). */
+  html?: string;
+  /** The same as Markdown. */
+  markdown?: string;
+  /** A short label for the shelf; Haven takes the first line of `text` without one. */
+  title?: string;
+}
+
+/** A text snippet the user took from the shelf ({@link MindooDBAppShelfApi.pickText}). */
+export interface MindooDBAppShelfSnippet {
+  title: string;
+  text: string;
+  html?: string;
+  markdown?: string;
+  /** Pinned snippets stay on the shelf (text modules); others leave after seven days. */
+  pinned: boolean;
+  /** The app it was put on the shelf from. */
+  from?: MindooDBAppIncomingSender;
+}
+
+/** The outcome of {@link MindooDBAppShelfApi.put}. */
+export type MindooDBAppShelfPutResult =
+  | { status: "accepted" }
+  /** Too large, the shelf is full, or no identity is unlocked; `message` says which, in the user's language. */
+  | { status: "rejected"; message?: string }
+  /** This Haven has no shelf for snippets. */
+  | { status: "unavailable" };
+
+/**
+ * Haven's shelf ("Ablage"): files, texts and links the user puts aside from any
+ * app (Haven's picker, `session.apps.send` to {@link MINDOODB_APP_SHELF_TARGET_ID},
+ * or a "Put on shelf" menu item calling {@link put}), kept encrypted and synced
+ * to the user's devices. Items leave after seven days unless the user pins them.
+ * An app cannot list the shelf: it asks the user to pick, e.g. Mindoo Mail's
+ * "Attach from shelf" or an editor's "Paste from shelf …".
  */
 export interface MindooDBAppShelfApi {
   /**
@@ -2194,6 +2234,41 @@ export interface MindooDBAppShelfApi {
    * cancelled or on Havens without a shelf.
    */
   pick(options?: { types?: string[]; multiple?: boolean }): Promise<MindooDBAppShelfItem[]>;
+  /**
+   * Puts a text snippet on the shelf, e.g. the selection from a "Put on shelf"
+   * context menu item. Haven confirms it to the user.
+   */
+  put(snippet: MindooDBAppShelfSnippetInput): Promise<MindooDBAppShelfPutResult>;
+  /**
+   * Shows the shelf's text snippets for the user to pick ("Paste from shelf …").
+   * Snippets stay on the shelf. `multiple` defaults to false. Resolves with the
+   * chosen snippets, `[]` when the user cancelled or on Havens without snippets;
+   * an app pastes `html` or `markdown` when it has them and takes formatting,
+   * else `text`.
+   */
+  pickText(options?: { multiple?: boolean }): Promise<MindooDBAppShelfSnippet[]>;
+}
+
+const SHELF_MENU_LABELS: Record<string, { put: string; paste: string }> = {
+  en: { put: "Put on shelf", paste: "Paste from shelf…" },
+  de: { put: "In die Ablage legen", paste: "Aus Ablage einfügen …" },
+  es: { put: "Dejar en la bandeja", paste: "Pegar desde la bandeja…" },
+  fr: { put: "Poser sur l’étagère", paste: "Coller depuis l’étagère…" },
+  it: { put: "Metti sul ripiano", paste: "Incolla dal ripiano…" },
+  nb: { put: "Legg på hyllen", paste: "Lim inn fra hyllen …" },
+  nl: { put: "Op de plank leggen", paste: "Plakken van de plank…" },
+  pl: { put: "Odłóż na półkę", paste: "Wklej z półki…" },
+};
+
+/**
+ * The labels of the two shelf menu items in Haven's wording, so they read the
+ * same in every app: `put` ("Put on shelf") and `paste` ("Paste from shelf…").
+ * `locale` is Haven's locale (`launchContext.locale`); `no`/`nn` read as `nb`, English for others.
+ */
+export function mindooDBAppShelfMenuLabels(locale?: string | null): { put: string; paste: string } {
+  const primary = String(locale ?? "en").toLowerCase().split(/[-_]/)[0] ?? "en";
+  const language = primary === "no" || primary === "nn" ? "nb" : primary;
+  return { ...(SHELF_MENU_LABELS[language] ?? SHELF_MENU_LABELS.en!) };
 }
 
 /** What to send, in the shape of a drag: text offers (alternatives) and files. */
