@@ -3324,6 +3324,7 @@ function createDatabaseHandle(
   filing: MockFilingRegistry;
 } {
   let createCounter = 0;
+  let purgeRequestCounter = 0;
   let changeCounter = 0;
   // Synced replicas (own Automerge actor) must not hand out the same ids, as MindooDB's
   // random ids never do: tag them with the replica.
@@ -4105,6 +4106,34 @@ function createDatabaseHandle(
         await defaultDocuments.delete(docId);
       }
       return { ok: true as const };
+    },
+    async requestPurge(docIds: string[]) {
+      // Mirrors the host: personal databases only, deleted documents only. The
+      // mock has no server, so the documents go right away (Haven removes them
+      // once the server accepted the request).
+      if (definition.personal !== true) {
+        throw mockBridgeError(
+          "not-personal-database",
+          `Purge requests are only for personal databases, not ${definition.info.id}`,
+        );
+      }
+      const ids = [...new Set(docIds.filter((id) => typeof id === "string" && id.length > 0))];
+      if (ids.length === 0) {
+        throw mockBridgeError("invalid-argument", "No document ids to purge");
+      }
+      for (const id of ids) {
+        if (storedDocuments.get(id)?.isDeleted !== true) {
+          throw mockBridgeError("not-deleted", `Document ${id} is not deleted; delete it before purging`);
+        }
+      }
+      for (const id of ids) {
+        storedDocuments.delete(id);
+        revisions.delete(id);
+        changedAt.delete(id);
+      }
+      notifyLiveQueries();
+      purgeRequestCounter += 1;
+      return { ok: true as const, requestId: `purgereq_${String(purgeRequestCounter).padStart(22, "0")}` };
     },
     async undelete(_docId: string) {
       const existing = storedDocuments.get(_docId);
@@ -6108,6 +6137,12 @@ export interface MockSeedDocument {
 
 export interface MockMindooDBAppDatabaseDefinition {
   info: MindooDBAppDatabaseInfo;
+  /**
+   * A personal database of the user (`mmail_…`, `mcal_…` or a prefix the
+   * tenant policy adds): `documents.requestPurge` works here and fails with
+   * `not-personal-database` everywhere else. Off by default.
+   */
+  personal?: boolean;
   methods?: MockDatabaseMethods;
   /** Change-feed events `database.activity` serves (newest first by `to`). */
   activity?: readonly MindooDBAppActivityEvent[];
@@ -6214,6 +6249,11 @@ export interface MockMailAccount {
   jmap(request: MindooDBAppJmapRequest, scopes: MindooDBAppAccountScope[]): MaybePromise<MindooDBAppJmapResponse>;
   uploadBlob?(input: { name: string; type: string; data: Uint8Array }): MaybePromise<{ blobId: string; type: string; size: number }>;
   downloadBlob?(input: { blobId: string; name?: string; type?: string }): MaybePromise<{ name: string; type: string; data: Uint8Array }>;
+}
+
+/** Rejects like Haven's bridge errors: `code` (and `name`) carry the reason. */
+function mockBridgeError(code: string, message: string): Error {
+  return Object.assign(new Error(message), { name: code, code });
 }
 
 /** Rejects like Haven's bridge errors: `code` (and `name`) carry the reason. */
@@ -7976,6 +8016,10 @@ export function createFakeBridgeHost(
         return await state
           .getDatabase(String(params.databaseId))
           .documents.undelete(String(params.docId));
+      case "documents.requestPurge":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.requestPurge(Array.isArray(params.docIds) ? params.docIds.map(String) : []);
       case "documents.canCreate":
         return await state
           .getDatabase(String(params.databaseId))

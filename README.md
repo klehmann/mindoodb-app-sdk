@@ -2040,7 +2040,12 @@ await db.documents.delete(docId);
 
 // Undelete (resurrect a deleted document)
 await db.documents.undelete(docId);
+
+// Purge (erase deleted documents for good; personal databases only)
+await db.documents.requestPurge([docId]);
 ```
+
+`requestPurge(docIds)` erases documents for good, with their whole history and attachments, on every device and on the server. It needs no admin rights, but works only for documents that are already deleted and only in a personal database of the user: an id with a prefix the tenant treats as personal (the built-in `mmail_`, `mmailout_`, `mcal_`, `mcon_`, `mbusy_`, `mshare_`, `mshelf_`, or one the tenant's MindooDB policy adds with `personalDatabasePrefixes`), typically mapped in `haven-app.json` as `"<prefix>${user.persondocid}"`. Anywhere else it fails with error `not-personal-database`; a document that is not deleted fails with `not-deleted`. It needs the `delete` capability. Haven writes a purge request that the server checks; replicas drop the documents once the server has accepted it, so they stay deleted (not erased) while offline. Use it for data that is rewritten often and has no value in its history, such as busy times published every week. Hosts before SDK 0.4.8 answer `method-not-found`. In the test host, mark a database `personal: true` to allow it.
 
 Every `MindooDBAppDocument` snapshot also exposes a `heads?: string[]` field. Those heads identify the document's current Automerge version and are the value you pass to `baseHeads` when issuing the next text patch. After Haven applies and merges your patch, the returned document carries the new `heads` you should use for the following edit cycle.
 
@@ -3717,6 +3722,7 @@ Host-kept key/value state, the only durable storage a hosted app has. See [Stora
 | `listDepositKeys?(groupDocId?)`    | `Promise<MindooDBAppDepositKey[]>`           |
 | `delete(docId)`                    | `Promise<{ ok: true }>`                      |
 | `undelete(docId)`                  | `Promise<{ ok: true }>`                      |
+| `requestPurge(docIds)`             | `Promise<{ ok: true; requestId: string }>`   |
 | `getDefaultCreateKeyId()`          | `Promise<string>`                            |
 | `listCreateKeys()`                 | `Promise<MindooDBAppCreateKeyInfo[]>`        |
 | `listHistory(docId)`               | `Promise<MindooDBAppDocumentHistoryEntry[]>` |

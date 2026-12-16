@@ -5584,6 +5584,28 @@ export interface MindooDBAppDocumentApi {
    */
   undelete(docId: string): Promise<{ ok: true }>;
   /**
+   * Hard-delete documents for good: their whole history, attachments
+   * included, on every device and on the server. Only for documents that are
+   * already deleted ({@link delete} them first) and only in a personal
+   * database of the user: one whose id starts with a prefix the tenant treats
+   * as personal (the built-in `mmail_`, `mcal_`, `mcon_`, `mbusy_`, … or a
+   * prefix the tenant's MindooDB policy adds with `personalDatabasePrefixes`).
+   * The user needs no admin rights.
+   *
+   * MindooDB writes a purge request into the database; the server accepts it
+   * from the owner (or a service or delegate with access) and only for
+   * deleted documents, and every replica removes the documents when it next
+   * pulls the accepted request. Until then they stay deleted, so nothing is
+   * lost should the server refuse it.
+   *
+   * Fails with error `not-personal-database` in any other database and with
+   * `not-deleted` when a document is not deleted. Requires the `delete`
+   * capability. A host before SDK 0.4.8 answers `method-not-found`.
+   *
+   * @returns The id of the purge request document.
+   */
+  requestPurge(docIds: string[]): Promise<{ ok: true; requestId: string }>;
+  /**
    * Predict whether `create` would be allowed, without writing anything. Useful
    * for disabling a "New" action and surfacing `decision.reason` up front.
    */
