@@ -1320,6 +1320,11 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
           databaseId: this.databaseId,
           docId,
         }),
+      requestPurge: async (docIds) =>
+        await this.rpc.call("documents.requestPurge", {
+          databaseId: this.databaseId,
+          docIds,
+        }),
       canCreate: async (input) =>
         await this.rpc.call("documents.canCreate", {
           databaseId: this.databaseId,
