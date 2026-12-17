@@ -2370,6 +2370,13 @@ export interface MindooDBAppShelfManageApi {
   setPinned(id: string, pinned: boolean): Promise<void>;
   /** Changes a text snippet's title, text and Markdown. */
   updateText(id: string, input: { title?: string; text: string; markdown?: string }): Promise<void>;
+  /**
+   * Renames an item: a file's name, or a text's or link's title. Haven trims the
+   * name and refuses an empty one (`invalid-name`); it does not touch a file's
+   * extension, so the app keeps it if it should stay. A Haven without it answers
+   * `method-not-found`.
+   */
+  rename(id: string, name: string): Promise<void>;
   /** The tenant new items go to; Haven remembers it for the user. */
   setTargetTenant(tenantId: string): Promise<void>;
   /** Called when anything on the shelf changed: this app, another app, a sync. */

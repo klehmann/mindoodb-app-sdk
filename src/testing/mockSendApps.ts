@@ -371,6 +371,17 @@ export function createMockShelf() {
       }
       changed();
     },
+    async rename(id: string, name: string) {
+      if (!manageAllowed) throw notAllowedError();
+      const clean = name.trim().slice(0, 255);
+      if (!clean) throw Object.assign(new Error("The name is empty."), { code: "invalid-name" });
+      const item = findManaged(id);
+      if (!item) return;
+      item.entry = { ...item.entry, name: clean };
+      item.file = new File([item.file], clean, { type: item.file.type });
+      if (item.snippet) item.snippet = { ...item.snippet, title: clean };
+      changed();
+    },
     async setTargetTenant(tenantId: string) {
       if (!manageAllowed) throw notAllowedError();
       targetTenantId = tenantId;
@@ -491,6 +502,9 @@ export function createMockShelf() {
           ...(typeof input.title === "string" ? { title: input.title } : {}),
           ...(typeof input.markdown === "string" ? { markdown: input.markdown } : {}),
         });
+        return { result: { ok: true } };
+      case "shelf.rename":
+        await manage.rename(String(input.id), String(input.name ?? ""));
         return { result: { ok: true } };
       case "shelf.setTargetTenant":
         await manage.setTargetTenant(String(input.tenantId));

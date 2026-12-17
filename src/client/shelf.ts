@@ -239,6 +239,14 @@ export class MindooDBAppShelfManageApiImpl implements MindooDBAppShelfManageApi 
     });
   }
 
+  async rename(id: string, name: string): Promise<void> {
+    const clean = typeof name === "string" ? name.trim() : "";
+    if (!clean) {
+      throw Object.assign(new Error("shelf.manage.rename needs a name."), { code: "invalid-name" });
+    }
+    await this.rpc.call("shelf.rename", { id: String(id), name: clean });
+  }
+
   async setTargetTenant(tenantId: string): Promise<void> {
     await this.rpc.call("shelf.setTargetTenant", { tenantId: String(tenantId) });
   }

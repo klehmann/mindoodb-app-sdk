@@ -819,6 +819,7 @@ const content = await session.shelf.manage.read(entries[0].id); // { entry, file
 await session.shelf.manage.add([{ kind: "file", file }, { kind: "text", text, markdown }], { tenantId });
 await session.shelf.manage.setPinned(id, true); // keep a file on this device (on-demand shelves)
 await session.shelf.manage.updateText(id, { title, text, markdown });
+await session.shelf.manage.rename(id, "Offer 2027.pdf"); // a file's name or a text's title; keep the extension yourself
 await session.shelf.manage.remove([id]); // deleted and purged, like everywhere
 await session.shelf.manage.setTargetTenant(tenantId); // where new items go
 const stop = session.shelf.manage.onChange(() => reload());
