@@ -163,6 +163,11 @@ describe("session.shelf.manage (Haven's shelf app)", () => {
     expect(after.entries[0]).toMatchObject({ name: "Signature", pinned: false, preview: "Best\nAnna" });
     expect(after.targetTenantId).toBe("private");
 
+    await session.shelf.manage.rename(file!.id, "  holiday.png ");
+    expect((await session.shelf.manage.read(file!.id))!.file.name).toBe("holiday.png");
+    expect((await session.shelf.manage.state()).entries.find((entry) => entry.id === file!.id)!.name).toBe("holiday.png");
+    await expect(session.shelf.manage.rename(file!.id, "   ")).rejects.toMatchObject({ code: "invalid-name" });
+
     await session.shelf.manage.remove([file!.id]);
     expect(await session.shelf.manage.read(file!.id)).toBeNull();
     expect(mock.shelf.entries().map((entry) => entry.name)).toEqual(["Signature", "offer.pdf"]);
