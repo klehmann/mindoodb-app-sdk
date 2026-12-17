@@ -133,4 +133,16 @@ describe("drag with files in the fake host", () => {
       host.dispose();
     }
   });
+
+  it("tells the host when the app wants its own drags too", async () => {
+    const { host, session } = await connected();
+    try {
+      await session.drag.setProfile({ accepts: [], acceptsFiles: ["*/*"], acceptsOwnDrags: true });
+      expect(host.drag.profile()).toEqual({ accepts: [], acceptsFiles: ["*/*"], acceptsOwnDrags: true });
+      await session.drag.setProfile({ accepts: [], acceptsFiles: ["*/*"] });
+      expect(host.drag.profile()).toEqual({ accepts: [], acceptsFiles: ["*/*"] });
+    } finally {
+      host.dispose();
+    }
+  });
 });

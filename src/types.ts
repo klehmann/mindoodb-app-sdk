@@ -4734,6 +4734,13 @@ export interface MindooDBAppDragProfile {
   accepts: string[];
   /** File types this launch takes, as MIME patterns: `application/pdf`, `image/*`, `*\/*`. */
   acceptsFiles?: string[];
+  /**
+   * Also receive this launch's own drags (`onOver` / `onDrop` without `from`),
+   * e.g. an attachment dragged from one of its windows into another. Off by
+   * default: Haven then never offers a drag to the app it started in. Havens
+   * without it ignore the flag.
+   */
+  acceptsOwnDrags?: boolean;
   onOver?: (event: MindooDBAppDragOverEvent) => MindooDBAppDragHoverResult | void;
   onLeave?: () => void;
   onDrop?: (event: MindooDBAppDragDropEvent) => void;

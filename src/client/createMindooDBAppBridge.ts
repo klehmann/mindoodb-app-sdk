@@ -2137,6 +2137,7 @@ class MindooDBAppDragApiImpl implements MindooDBAppDragApi {
     await this.rpc.call("drag.setProfile", {
       accepts: normalizeDragAccepts(profile.accepts, acceptsFiles.length > 0),
       ...(acceptsFiles.length ? { acceptsFiles } : {}),
+      ...(profile.acceptsOwnDrags === true ? { acceptsOwnDrags: true } : {}),
     });
   }
 
