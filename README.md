@@ -509,6 +509,8 @@ await session.drag.setProfile({
 
 A drag offers at most 8 files of up to 50 MB each; `read()` works for two minutes after the drop. Havens without file drags leave `files` empty.
 
+**Own drags.** Haven offers a drag only to other apps. An app whose drags should also land in itself (an attachment dragged from a mail into a mail being written, both in one frame) sets `acceptsOwnDrags: true`: its `onOver` / `onDrop` then also run for its own drags, without `from`. Any other app's frame under the pointer (a floating window, an overlay, a component inside the app) still gets the drop there, and a release where the app's `onOver` said no ends as a `gap`, as before. Havens without it ignore the flag.
+
 **Testing.** The fake host and the browser test host (`/__haven-test/`) play Haven's side: `host.drag.drop({ x, y, items, files })` drops on the app as another app would, `host.drag.over(...)` returns its hover answer, `host.drag.started()` lists the drags the app started and `host.drag.readFile(id)` asks it for an offered file. The test host panel has a "Drag & drop" section for the same by hand: point at the app to see whether it accepts, click to drop, and save the files the app's own drags offer.
 
 #### Tables between apps: `mindoo.table@1`

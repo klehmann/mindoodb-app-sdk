@@ -44,6 +44,8 @@ export interface MockStartedDrag {
 export interface MockDragProfile {
   accepts: string[];
   acceptsFiles: string[];
+  /** Set when the app asked for its own drags too (`acceptsOwnDrags`). */
+  acceptsOwnDrags?: true;
 }
 
 export interface MockDragHostController {
@@ -116,7 +118,14 @@ export function createMockDragHost(post: (message: MindooDBAppBridgePortMessage,
   }
 
   const controller: MockDragHostController = {
-    profile: () => (profile ? { accepts: [...profile.accepts], acceptsFiles: [...profile.acceptsFiles] } : null),
+    profile: () =>
+      profile
+        ? {
+            accepts: [...profile.accepts],
+            acceptsFiles: [...profile.acceptsFiles],
+            ...(profile.acceptsOwnDrags ? { acceptsOwnDrags: true as const } : {}),
+          }
+        : null,
     over(input) {
       const files = acceptedFiles(input.files ?? []).map(({ type, name, size }) => ({ type, name, ...(size !== undefined ? { size } : {}) }));
       return new Promise((resolve) => {
@@ -195,7 +204,11 @@ export function createMockDragHost(post: (message: MindooDBAppBridgePortMessage,
     switch (method) {
       case "drag.setProfile": {
         const acceptsFiles = normalizeDragFileAccepts(input.acceptsFiles);
-        profile = { accepts: normalizeDragAccepts(input.accepts, acceptsFiles.length > 0), acceptsFiles };
+        profile = {
+          accepts: normalizeDragAccepts(input.accepts, acceptsFiles.length > 0),
+          acceptsFiles,
+          ...(input.acceptsOwnDrags === true ? { acceptsOwnDrags: true as const } : {}),
+        };
         changed();
         return { result: null };
       }
