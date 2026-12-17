@@ -815,14 +815,22 @@ Haven's own shelf app (the one Haven installs itself) shows and manages the shel
 const { entries, tenants, targetTenantId, limits } = await session.shelf.manage.state();
 const content = await session.shelf.manage.read(entries[0].id); // { entry, file, snippet? } or null
 await session.shelf.manage.add([{ kind: "file", file }, { kind: "text", text, markdown }], { tenantId });
-await session.shelf.manage.setPinned(id, true);
+await session.shelf.manage.setPinned(id, true); // keep a file on this device (on-demand shelves)
 await session.shelf.manage.updateText(id, { title, text, markdown });
 await session.shelf.manage.remove([id]); // deleted and purged, like everywhere
 await session.shelf.manage.setTargetTenant(tenantId); // where new items go
 const stop = session.shelf.manage.onChange(() => reload());
+session.shelf.manage.onAvailabilityChange((id, { state, bytesLocal, pinned }) => updateRow(id));
 ```
 
-Every tenant has a shelf of its own; `state()` lists the items of all of them, each with `tenantId` and `tenantLabel`. In tests: `mock.shelf.entries()`, `mock.shelf.setTenants([...])`, `mock.shelf.allowManage(false)`; `mock.shelf.put` and `putSnippet` show up in `state()` too.
+Every tenant has a shelf of its own; `state()` lists the items of all of them, each with `tenantId` and `tenantLabel`. Nothing leaves the shelf by itself: items stay until the user takes them off, and `add` fails with `shelf-full` beyond `limits`.
+
+Files carry `storage` and `availability`. `storage` is the tenant shelf's attachment setting on Haven's Sync page. Only with `"onDemand"` do files stay on the server until opened, so offer pinning only then. `setPinned` keeps a file on the device, like `session.attachments.pin`. `pinned` and `availability` (`local`, `remote`, `queued`, `downloading`, `error`) follow it. Texts and links are always on the device, and `setPinned` refuses them with `unsupported`.
+
+In tests:
+- `mock.shelf.entries()`, `mock.shelf.setTenants([...])`, `mock.shelf.allowManage(false)`;
+- `mock.shelf.setAttachmentStorage(tenantId, "onDemand")`, `mock.shelf.setFileState(id, "remote")`;
+- `mock.shelf.put` and `putSnippet` show up in `state()` too.
 
 ##### Right-click: clipboard and shelf
 

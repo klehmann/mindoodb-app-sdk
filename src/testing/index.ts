@@ -7086,6 +7086,9 @@ export function createFakeBridgeHost(
   state.shelf.onChange(() => {
     connectedPorts.forEach((port) => port.postMessage({ protocol: PROTOCOL, kind: "shelf-changed" }));
   });
+  state.shelf.onAvailabilityChange((id, availability) => {
+    connectedPorts.forEach((port) => port.postMessage({ protocol: PROTOCOL, kind: "shelf-availability", id, availability }));
+  });
   // Open `session.localFiles` writers and readers by handle, as Haven keeps them.
   const localFileHandles = new Map<string, MindooDBAppLocalFileWriter | MindooDBAppLocalFileReader>();
   let nextLocalFileHandle = 0;
