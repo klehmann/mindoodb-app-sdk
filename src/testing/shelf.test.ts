@@ -115,3 +115,90 @@ describe("session.shelf and attachments.sendToApp", () => {
     expect(mindooDBAppShelfMenuLabels("nn-NO").put).toBe("Legg på hyllen");
   });
 });
+
+describe("session.shelf.manage (Haven's shelf app)", () => {
+  it("lists, adds, reads, pins, edits and removes items of every tenant (Level 1)", async () => {
+    const mock = createMockMindooDBAppSession({ databases: databases() });
+    const session = await mock.bridge.connect();
+    mock.shelf.setTenants([
+      { tenantId: "acme", label: "Acme" },
+      { tenantId: "private", label: "Private" },
+    ]);
+    let changes = 0;
+    const stop = session.shelf.manage.onChange(() => {
+      changes += 1;
+    });
+    mock.shelf.put([{ name: "offer.pdf", data: new Blob(["%PDF"], { type: "application/pdf" }) }]);
+    const [file] = await session.shelf.manage.add([
+      { kind: "file", file: new File(["png"], "photo.png", { type: "image/png" }) },
+    ], { tenantId: "private" });
+    const [text] = await session.shelf.manage.add([{ kind: "text", text: "Kind regards\nAnna", markdown: "Kind regards  \nAnna" }]);
+
+    const state = await session.shelf.manage.state();
+    expect(state.entries.map((entry) => [entry.name, entry.kind, entry.tenantLabel])).toEqual([
+      ["Kind regards", "text", "Acme"],
+      ["photo.png", "file", "Private"],
+      ["offer.pdf", "file", "Acme"],
+    ]);
+    expect(state.tenants).toEqual([
+      { tenantId: "acme", label: "Acme" },
+      { tenantId: "private", label: "Private" },
+    ]);
+    expect(state.targetTenantId).toBe("acme");
+    expect(state.limits).toEqual({ maxItems: 100, maxBytes: 200 * 1024 * 1024, ttlMs: 7 * 24 * 60 * 60 * 1000 });
+
+    expect(await (await session.shelf.manage.read(file!.id))!.file.text()).toBe("png");
+    expect((await session.shelf.manage.read(text!.id))!.snippet).toMatchObject({ text: "Kind regards\nAnna", markdown: "Kind regards  \nAnna" });
+
+    await session.shelf.manage.setPinned(text!.id, true);
+    await session.shelf.manage.updateText(text!.id, { title: "Signature", text: "Best\nAnna" });
+    await session.shelf.manage.setTargetTenant("private");
+    const after = await session.shelf.manage.state();
+    expect(after.entries[0]).toMatchObject({ name: "Signature", pinned: true, preview: "Best\nAnna" });
+    expect(after.targetTenantId).toBe("private");
+
+    await session.shelf.manage.remove([file!.id]);
+    expect(await session.shelf.manage.read(file!.id)).toBeNull();
+    expect(mock.shelf.entries().map((entry) => entry.name)).toEqual(["Signature", "offer.pdf"]);
+    expect(changes).toBeGreaterThanOrEqual(6);
+    stop();
+  });
+
+  it("refuses other apps (Level 1)", async () => {
+    const mock = createMockMindooDBAppSession({ databases: databases() });
+    const session = await mock.bridge.connect();
+    mock.shelf.allowManage(false);
+    await expect(session.shelf.manage.state()).rejects.toMatchObject({ code: "not-allowed" });
+  });
+
+  it("works over the bridge and pushes changes (Level 2)", async () => {
+    const host = createFakeBridgeHost({ databases: databases() });
+    host.install();
+    try {
+      const session = await createMindooDBAppBridge().connect();
+      let changes = 0;
+      session.shelf.manage.onChange(() => {
+        changes += 1;
+      });
+      const [added] = await session.shelf.manage.add([
+        { kind: "file", file: new File([new Uint8Array([137, 80])], "photo.png", { type: "image/png" }) },
+        { kind: "url", text: "https://mindoodb.com" },
+      ]);
+      host.shelf.putSnippet({ text: "From another app" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const state = await session.shelf.manage.state();
+      expect(state.entries.map((entry) => [entry.name, entry.kind])).toEqual([
+        ["From another app", "text"],
+        ["https://mindoodb.com", "url"],
+        ["photo.png", "file"],
+      ]);
+      const content = await session.shelf.manage.read(added!.id);
+      expect([content!.file.name, content!.file.type, content!.file.size]).toEqual(["photo.png", "image/png", 2]);
+      await session.shelf.manage.remove([added!.id]);
+      expect((await session.shelf.manage.state()).entries).toHaveLength(2);
+      expect(changes).toBeGreaterThanOrEqual(2);
+    } finally {
+      host.dispose();
+    }
+  });
+});

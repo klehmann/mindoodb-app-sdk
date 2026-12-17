@@ -807,6 +807,23 @@ if (snippet) insert(snippet.html ?? snippet.markdown ?? snippet.text);
 
 A snippet is at most `MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES` (1 MB, all formats together); `title` is optional (Haven uses the first line). Picked snippets carry `title`, `text`, `html?`, `markdown?`, `pinned` and `from`. Pinned snippets are text modules the user keeps. In tests: `mock.shelf.putSnippet({...})`, `mock.shelf.snippets()`, `mock.shelf.textPicks()`, `mock.shelf.answerPickText(fn | null)`.
 
+##### Haven's shelf app: `session.shelf.manage`
+
+Haven's own shelf app (the one Haven installs itself) shows and manages the shelf; `session.shelf.manage` is for it alone. Any other app gets the error `not-allowed` and keeps the user's gestures above. A Haven without it answers `method-not-found`.
+
+```ts
+const { entries, tenants, targetTenantId, limits } = await session.shelf.manage.state();
+const content = await session.shelf.manage.read(entries[0].id); // { entry, file, snippet? } or null
+await session.shelf.manage.add([{ kind: "file", file }, { kind: "text", text, markdown }], { tenantId });
+await session.shelf.manage.setPinned(id, true);
+await session.shelf.manage.updateText(id, { title, text, markdown });
+await session.shelf.manage.remove([id]); // deleted and purged, like everywhere
+await session.shelf.manage.setTargetTenant(tenantId); // where new items go
+const stop = session.shelf.manage.onChange(() => reload());
+```
+
+Every tenant has a shelf of its own; `state()` lists the items of all of them, each with `tenantId` and `tenantLabel`. In tests: `mock.shelf.entries()`, `mock.shelf.setTenants([...])`, `mock.shelf.allowManage(false)`; `mock.shelf.put` and `putSnippet` show up in `state()` too.
+
 ##### Right-click: clipboard and shelf
 
 A browser does not let a page add items to its own context menu; an app can only replace it. And a click in Haven's menu is not a user action in the app's frame, so the app could not copy or paste after it (Safari, iOS and Haven Desktop refuse). Haven therefore does the clipboard part itself. For a text field or editor one call does it all:
