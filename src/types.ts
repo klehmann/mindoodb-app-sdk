@@ -1734,6 +1734,18 @@ export interface MindooDBAppBridgeShelfChangedMessage {
   kind: "shelf-changed";
 }
 
+/**
+ * Haven tells the shelf app that a file on the shelf arrived on this device, is
+ * downloading or was freed ({@link MindooDBAppShelfManageApi.onAvailabilityChange}).
+ */
+export interface MindooDBAppBridgeShelfAvailabilityMessage {
+  protocol: "mindoodb-app-bridge";
+  kind: "shelf-availability";
+  /** The entry id ({@link MindooDBAppShelfEntry.id}). */
+  id: string;
+  availability: MindooDBAppShelfFileAvailability;
+}
+
 export interface MindooDBAppBridgeFloatingChangedMessage {
   protocol: "mindoodb-app-bridge";
   kind: "floating-changed";
@@ -2251,18 +2263,39 @@ export interface MindooDBAppShelfEntry {
   kind: "file" | "text" | "url";
   /** Bytes of a file, characters of a text. */
   size: number;
-  /** Epoch milliseconds. */
+  /** Epoch milliseconds. Items stay until the user takes them off. */
   addedAt: number;
-  /** When the item leaves the shelf; ignored while it is pinned. */
-  expiresAt: number;
-  /** Pinned items (text modules) stay until the user takes them off. */
+  /**
+   * A file kept on this device by the shelf app ({@link MindooDBAppShelfManageApi.setPinned}),
+   * so it opens without a connection. Always `false` for texts and links, which are
+   * part of the document and always on the device.
+   */
   pinned: boolean;
+  /**
+   * For files: where the tenant's shelf keeps attachment bytes, as the user set it
+   * on the Sync page. Only `"onDemand"` leaves files on the server until they are
+   * opened or pinned; offer pinning only then.
+   */
+  storage?: MindooDBAppAttachmentStorage;
+  /** For files: whether the bytes are on this device. */
+  availability?: MindooDBAppShelfFileAvailability;
   /** The start of a text or link, for a list. */
   preview?: string;
   /** Formats a text snippet has besides plain text. */
   formats?: Array<"html" | "markdown">;
   /** The app it was put on the shelf from. */
   from?: MindooDBAppIncomingSender;
+}
+
+/** Whether a file on the shelf is on this device (see {@link MindooDBAppAttachmentAvailability}). */
+export interface MindooDBAppShelfFileAvailability {
+  state: MindooDBAppAttachmentAvailabilityState;
+  /** Bytes already on the device (the whole size when `"local"`). */
+  bytesLocal: number;
+  /** Pinned by the shelf app or another app on this device. */
+  pinned: boolean;
+  /** Reason of the last failed download when `state` is `"error"`. */
+  error?: string;
 }
 
 /** The shelf as a whole ({@link MindooDBAppShelfManageApi.state}). */
@@ -2273,8 +2306,12 @@ export interface MindooDBAppShelfState {
   tenants: Array<{ tenantId: string; label: string }>;
   /** The tenant new items go to unless {@link MindooDBAppShelfManageApi.add} names one. */
   targetTenantId: string | null;
-  /** Per tenant: at most `maxItems` items and `maxBytes` bytes; unpinned items leave after `ttlMs`. */
-  limits: { maxItems: number; maxBytes: number; ttlMs: number };
+  /**
+   * Per tenant: at most `maxItems` items and `maxBytes` bytes. Nothing leaves the
+   * shelf by itself; when it is full, {@link MindooDBAppShelfManageApi.add} fails
+   * with `shelf-full`.
+   */
+  limits: { maxItems: number; maxBytes: number };
 }
 
 /** Something the shelf app puts on the shelf ({@link MindooDBAppShelfManageApi.add}). */
@@ -2291,7 +2328,6 @@ export interface MindooDBAppShelfAddInput {
   html?: string;
   markdown?: string;
   offers?: MindooDBAppContentOffer[];
-  pinned?: boolean;
   /** The app the item came from, e.g. the source of a drop. */
   from?: MindooDBAppIncomingSender;
 }
@@ -2323,13 +2359,23 @@ export interface MindooDBAppShelfManageApi {
   add(inputs: MindooDBAppShelfAddInput[], options?: { tenantId?: string }): Promise<MindooDBAppShelfEntry[]>;
   /** Takes items off for good: deleted and purged on every device. */
   remove(ids: string[]): Promise<void>;
+  /**
+   * Keeps a file on this device (or lets it go again), like
+   * {@link MindooDBAppAttachmentApi.pin}: matters when the entry's `storage` is
+   * `"onDemand"`, where unpinned files stay on the server until opened. Resolves
+   * at once; the download's progress comes through {@link onAvailabilityChange}.
+   * Unpinning frees the local copy only when the server holds the whole file.
+   * Fails with `unsupported` for texts and links.
+   */
   setPinned(id: string, pinned: boolean): Promise<void>;
   /** Changes a text snippet's title, text and Markdown. */
   updateText(id: string, input: { title?: string; text: string; markdown?: string }): Promise<void>;
   /** The tenant new items go to; Haven remembers it for the user. */
   setTargetTenant(tenantId: string): Promise<void>;
-  /** Called when anything on the shelf changed: this app, another app, a sync, expiry. */
+  /** Called when anything on the shelf changed: this app, another app, a sync. */
   onChange(listener: () => void): () => void;
+  /** Called when a file's availability changes: queued, download progress, done, failed, freed. */
+  onAvailabilityChange(listener: (id: string, availability: MindooDBAppShelfFileAvailability) => void): () => void;
 }
 
 export interface MindooDBAppShelfApi {
@@ -4348,6 +4394,7 @@ export type MindooDBAppBridgePortMessage =
   | MindooDBAppBridgeHostFocusChangedMessage
   | MindooDBAppBridgeFloatingChangedMessage
   | MindooDBAppBridgeShelfChangedMessage
+  | MindooDBAppBridgeShelfAvailabilityMessage
   | MindooDBAppBridgeAgentInvokeMessage
   | MindooDBAppBridgeAgentResultMessage
   | MindooDBAppBridgeDragOverMessage

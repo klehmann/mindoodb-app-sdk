@@ -145,16 +145,22 @@ describe("session.shelf.manage (Haven's shelf app)", () => {
       { tenantId: "private", label: "Private" },
     ]);
     expect(state.targetTenantId).toBe("acme");
-    expect(state.limits).toEqual({ maxItems: 100, maxBytes: 200 * 1024 * 1024, ttlMs: 7 * 24 * 60 * 60 * 1000 });
+    expect(state.limits).toEqual({ maxItems: 100, maxBytes: 200 * 1024 * 1024 });
+    // Files carry where their shelf keeps attachments; texts do not.
+    expect(state.entries.find((entry) => entry.id === file!.id)).toMatchObject({
+      storage: "local",
+      availability: { state: "local", pinned: false },
+    });
+    expect(state.entries.find((entry) => entry.id === text!.id)!.storage).toBeUndefined();
 
     expect(await (await session.shelf.manage.read(file!.id))!.file.text()).toBe("png");
     expect((await session.shelf.manage.read(text!.id))!.snippet).toMatchObject({ text: "Kind regards\nAnna", markdown: "Kind regards  \nAnna" });
 
-    await session.shelf.manage.setPinned(text!.id, true);
+    await expect(session.shelf.manage.setPinned(text!.id, true)).rejects.toMatchObject({ code: "unsupported" });
     await session.shelf.manage.updateText(text!.id, { title: "Signature", text: "Best\nAnna" });
     await session.shelf.manage.setTargetTenant("private");
     const after = await session.shelf.manage.state();
-    expect(after.entries[0]).toMatchObject({ name: "Signature", pinned: true, preview: "Best\nAnna" });
+    expect(after.entries[0]).toMatchObject({ name: "Signature", pinned: false, preview: "Best\nAnna" });
     expect(after.targetTenantId).toBe("private");
 
     await session.shelf.manage.remove([file!.id]);
@@ -162,6 +168,25 @@ describe("session.shelf.manage (Haven's shelf app)", () => {
     expect(mock.shelf.entries().map((entry) => entry.name)).toEqual(["Signature", "offer.pdf"]);
     expect(changes).toBeGreaterThanOrEqual(6);
     stop();
+  });
+
+  it("keeps files of an on-demand shelf on the device when pinned (Level 1)", async () => {
+    const mock = createMockMindooDBAppSession({ databases: databases() });
+    const session = await mock.bridge.connect();
+    mock.shelf.setAttachmentStorage("tenant-test", "onDemand");
+    const [file] = await session.shelf.manage.add([{ kind: "file", file: new File(["pdf"], "offer.pdf", { type: "application/pdf" }) }]);
+    expect(file).toMatchObject({ storage: "onDemand", pinned: false, availability: { state: "local" } });
+    mock.shelf.setFileState(file!.id, "remote");
+    const seen: string[] = [];
+    session.shelf.manage.onAvailabilityChange((id, availability) => {
+      if (id === file!.id) seen.push(`${availability.state}${availability.pinned ? "+pin" : ""}`);
+    });
+    await session.shelf.manage.setPinned(file!.id, true);
+    await Promise.resolve();
+    expect(seen).toEqual(["queued+pin", "local+pin"]);
+    expect((await session.shelf.manage.state()).entries[0]).toMatchObject({ pinned: true, availability: { state: "local", pinned: true } });
+    await session.shelf.manage.setPinned(file!.id, false);
+    expect(seen.at(-1)).toBe("remote");
   });
 
   it("refuses other apps (Level 1)", async () => {
@@ -194,6 +219,14 @@ describe("session.shelf.manage (Haven's shelf app)", () => {
       ]);
       const content = await session.shelf.manage.read(added!.id);
       expect([content!.file.name, content!.file.type, content!.file.size]).toEqual(["photo.png", "image/png", 2]);
+      host.shelf.setAttachmentStorage("tenant-test", "onDemand");
+      host.shelf.setFileState(added!.id, "remote");
+      const pushed: string[] = [];
+      session.shelf.manage.onAvailabilityChange((id, availability) => pushed.push(`${id}:${availability.state}`));
+      await session.shelf.manage.setPinned(added!.id, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(pushed).toContain(`${added!.id}:local`);
+      expect((await session.shelf.manage.state()).entries.find((entry) => entry.id === added!.id)).toMatchObject({ storage: "onDemand", pinned: true });
       await session.shelf.manage.remove([added!.id]);
       expect((await session.shelf.manage.state()).entries).toHaveLength(2);
       expect(changes).toBeGreaterThanOrEqual(2);

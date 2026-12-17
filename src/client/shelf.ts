@@ -5,6 +5,7 @@ import {
   type MindooDBAppShelfApi,
   type MindooDBAppShelfContent,
   type MindooDBAppShelfEntry,
+  type MindooDBAppShelfFileAvailability,
   type MindooDBAppShelfItem,
   type MindooDBAppShelfManageApi,
   type MindooDBAppShelfState,
@@ -94,6 +95,20 @@ export function cleanShelfSnippet(snippet: MindooDBAppShelfSnippetInput): Mindoo
   return clean;
 }
 
+const AVAILABILITY_STATES = new Set(["local", "remote", "queued", "downloading", "error"]);
+
+/** A file's availability from Haven, checked; `null` when it is not one. */
+export function toShelfAvailability(value: unknown): MindooDBAppShelfFileAvailability | null {
+  const raw = (value ?? null) as Record<string, unknown> | null;
+  if (!raw || typeof raw.state !== "string" || !AVAILABILITY_STATES.has(raw.state)) return null;
+  return {
+    state: raw.state as MindooDBAppShelfFileAvailability["state"],
+    bytesLocal: Number(raw.bytesLocal) || 0,
+    pinned: raw.pinned === true,
+    ...(typeof raw.error === "string" ? { error: raw.error } : {}),
+  };
+}
+
 /** An entry from Haven, checked; `null` when it is not one. */
 export function toShelfEntry(value: unknown): MindooDBAppShelfEntry | null {
   const raw = (value ?? {}) as Record<string, unknown>;
@@ -113,8 +128,9 @@ export function toShelfEntry(value: unknown): MindooDBAppShelfEntry | null {
     kind: raw.kind === "text" || raw.kind === "url" ? raw.kind : "file",
     size: Number(raw.size) || 0,
     addedAt: Number(raw.addedAt) || 0,
-    expiresAt: Number(raw.expiresAt) || 0,
     pinned: raw.pinned === true,
+    ...(raw.storage === "local" || raw.storage === "onDemand" || raw.storage === "remote" ? { storage: raw.storage } : {}),
+    ...(toShelfAvailability(raw.availability) ? { availability: toShelfAvailability(raw.availability)! } : {}),
     ...(typeof raw.preview === "string" ? { preview: raw.preview } : {}),
     ...(formats.length ? { formats } : {}),
     ...(from && typeof from.appId === "string" && typeof from.label === "string" ? { from: { ...from } } : {}),
@@ -141,7 +157,6 @@ export function toShelfState(value: unknown): MindooDBAppShelfState {
     limits: {
       maxItems: Number(limits.maxItems) || 0,
       maxBytes: Number(limits.maxBytes) || 0,
-      ttlMs: Number(limits.ttlMs) || 0,
     },
   };
 }
@@ -233,6 +248,14 @@ export class MindooDBAppShelfManageApiImpl implements MindooDBAppShelfManageApi 
       if (message.kind === "shelf-changed") {
         listener();
       }
+    });
+  }
+
+  onAvailabilityChange(listener: (id: string, availability: MindooDBAppShelfFileAvailability) => void): () => void {
+    return this.rpc.addMessageListener((message) => {
+      if (message.kind !== "shelf-availability" || typeof message.id !== "string") return;
+      const availability = toShelfAvailability(message.availability);
+      if (availability) listener(message.id, availability);
     });
   }
 }

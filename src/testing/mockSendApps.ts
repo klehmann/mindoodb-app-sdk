@@ -43,6 +43,8 @@ import type {
   MindooDBAppShelfItem,
   MindooDBAppShelfSnippet,
   MindooDBAppShelfSnippetInput,
+  MindooDBAppAttachmentStorage,
+  MindooDBAppShelfFileAvailability,
 } from "../types";
 
 /** A send the app made, with its files' bytes. */
@@ -208,6 +210,13 @@ export interface MockShelfController {
   setTenants(tenants: Array<{ tenantId: string; label: string }>): void;
   /** Whether `shelf.manage` answers (default true); false plays a Haven that keeps it from this app (`not-allowed`). */
   allowManage(allowed: boolean): void;
+  /**
+   * Where a tenant's shelf keeps attachment bytes (default `"local"`), as the user
+   * sets it on Haven's Sync page. `"onDemand"` makes `shelf.manage` offer pinning.
+   */
+  setAttachmentStorage(tenantId: string, storage: MindooDBAppAttachmentStorage): void;
+  /** Plays a file of an on-demand shelf that is only on the server (`"remote"`) or on the device. */
+  setFileState(id: string, state: "local" | "remote"): void;
 }
 
 interface MockManagedItem {
@@ -215,8 +224,6 @@ interface MockManagedItem {
   file: File;
   snippet?: MindooDBAppShelfSnippet;
 }
-
-const MOCK_SHELF_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function notAllowedError() {
   return Object.assign(new Error("Only Haven's shelf app manages the shelf."), { code: "not-allowed" });
@@ -232,6 +239,19 @@ export function createMockShelf() {
   let nextId = 0;
   const changeListeners = new Set<() => void>();
   const changed = () => changeListeners.forEach((listener) => listener());
+  const storageByTenant = new Map<string, MindooDBAppAttachmentStorage>();
+  const storageOf = (tenantId: string) => storageByTenant.get(tenantId) ?? "local";
+  const availabilityListeners = new Set<(id: string, availability: MindooDBAppShelfFileAvailability) => void>();
+  function setAvailability(item: MockManagedItem, availability: MindooDBAppShelfFileAvailability) {
+    item.entry = { ...item.entry, availability, pinned: availability.pinned };
+    availabilityListeners.forEach((listener) => listener(item.entry.id, { ...availability }));
+  }
+  /** The entry as `shelf.manage` reports it: files carry their tenant's storage. */
+  const reported = (item: MockManagedItem): MindooDBAppShelfEntry => ({
+    ...item.entry,
+    tenantLabel: tenantLabel(item.entry.tenantId),
+    ...(item.entry.kind === "file" ? { storage: storageOf(item.entry.tenantId) } : {}),
+  });
   const target = () => (targetTenantId && tenants.some((t) => t.tenantId === targetTenantId) ? targetTenantId : tenants[0]?.tenantId ?? "tenant-test");
   const tenantLabel = (tenantId: string) => tenants.find((t) => t.tenantId === tenantId)?.label ?? "";
 
@@ -256,8 +276,9 @@ export function createMockShelf() {
       kind: input.kind,
       size: file.size,
       addedAt: now,
-      expiresAt: now + MOCK_SHELF_TTL_MS,
-      pinned: input.pinned === true,
+      pinned: false,
+      // The user's own uploads stay on the device, also in an on-demand shelf.
+      ...(input.kind === "file" ? { availability: { state: "local" as const, bytesLocal: file.size, pinned: false } } : {}),
       ...(text !== undefined ? { preview: text.slice(0, 280) } : {}),
       ...(formats.length ? { formats: [...formats] } : {}),
       ...(input.from ? { from: { ...input.from } } : {}),
@@ -270,12 +291,13 @@ export function createMockShelf() {
             ...(input.html ? { html: input.html } : {}),
             ...(input.markdown ? { markdown: input.markdown } : {}),
             ...(input.offers?.length ? { offers: input.offers.map((offer) => ({ ...offer })) } : {}),
-            pinned: entry.pinned,
+            pinned: false,
             ...(input.from ? { from: { ...input.from } } : {}),
           }
         : undefined;
-    managed = [{ entry, file, ...(snippet ? { snippet } : {}) }, ...managed];
-    return { ...entry };
+    const item: MockManagedItem = { entry, file, ...(snippet ? { snippet } : {}) };
+    managed = [item, ...managed];
+    return reported(item);
   }
 
   function findManaged(id: string) {
@@ -283,10 +305,10 @@ export function createMockShelf() {
   }
 
   const manageState = (): MindooDBAppShelfState => ({
-    entries: managed.map((item) => ({ ...item.entry, tenantLabel: tenantLabel(item.entry.tenantId) })),
+    entries: managed.map(reported),
     tenants: tenants.map((t) => ({ ...t })),
     targetTenantId: target(),
-    limits: { maxItems: 100, maxBytes: 200 * 1024 * 1024, ttlMs: MOCK_SHELF_TTL_MS },
+    limits: { maxItems: 100, maxBytes: 200 * 1024 * 1024 },
   });
 
   const manage = {
@@ -297,9 +319,7 @@ export function createMockShelf() {
     async read(id: string): Promise<MindooDBAppShelfContent | null> {
       if (!manageAllowed) throw notAllowedError();
       const item = findManaged(id);
-      return item
-        ? { entry: { ...item.entry }, file: item.file, ...(item.snippet ? { snippet: { ...item.snippet } } : {}) }
-        : null;
+      return item ? { entry: reported(item), file: item.file, ...(item.snippet ? { snippet: { ...item.snippet } } : {}) } : null;
     },
     async add(inputs: MindooDBAppShelfAddInput[], options: { tenantId?: string } = {}) {
       if (!manageAllowed) throw notAllowedError();
@@ -315,11 +335,25 @@ export function createMockShelf() {
     async setPinned(id: string, pinned: boolean) {
       if (!manageAllowed) throw notAllowedError();
       const item = findManaged(id);
-      if (item) {
-        item.entry = { ...item.entry, pinned };
-        if (item.snippet) item.snippet = { ...item.snippet, pinned };
+      if (!item) return;
+      if (item.entry.kind !== "file") {
+        throw Object.assign(new Error("Only files can be kept on the device."), { code: "unsupported" });
       }
-      changed();
+      const size = item.entry.size;
+      const current = item.entry.availability ?? { state: "local" as const, bytesLocal: size, pinned: false };
+      if (pinned) {
+        if (current.state === "local") {
+          setAvailability(item, { ...current, pinned: true });
+        } else {
+          // As Haven: queued at once, the download finishes in the background.
+          setAvailability(item, { state: "queued", bytesLocal: 0, pinned: true });
+          queueMicrotask(() => setAvailability(item, { state: "local", bytesLocal: size, pinned: true }));
+        }
+      } else {
+        // Freed only where files load on demand (and the server has them).
+        const onDemand = storageOf(item.entry.tenantId) === "onDemand";
+        setAvailability(item, onDemand ? { state: "remote", bytesLocal: 0, pinned: false } : { ...current, pinned: false });
+      }
     },
     async updateText(id: string, input: { title?: string; text: string; markdown?: string }) {
       if (!manageAllowed) throw notAllowedError();
@@ -346,6 +380,12 @@ export function createMockShelf() {
       changeListeners.add(listener);
       return () => {
         changeListeners.delete(listener);
+      };
+    },
+    onAvailabilityChange(listener: (id: string, availability: MindooDBAppShelfFileAvailability) => void) {
+      availabilityListeners.add(listener);
+      return () => {
+        availabilityListeners.delete(listener);
       };
     },
   };
@@ -383,7 +423,7 @@ export function createMockShelf() {
 
   function putSnippet(input: MindooDBAppShelfSnippetInput & { pinned?: boolean; from?: MindooDBAppIncomingSender }) {
     const clean = cleanShelfSnippet(input);
-    addManaged({ kind: "text", name: clean.title, text: clean.text, html: clean.html, markdown: clean.markdown, offers: clean.offers, pinned: input.pinned, from: input.from });
+    addManaged({ kind: "text", name: clean.title, text: clean.text, html: clean.html, markdown: clean.markdown, offers: clean.offers, from: input.from });
     changed();
     const [snippet] = toShelfSnippets([
       { ...clean, title: clean.title ?? clean.text.split("\n")[0]!.trim().slice(0, 80), pinned: input.pinned === true, from: input.from },
@@ -528,12 +568,22 @@ export function createMockShelf() {
     allowManage(allowed) {
       manageAllowed = allowed;
     },
+    setAttachmentStorage(tenantId, storage) {
+      storageByTenant.set(tenantId, storage);
+      changed();
+    },
+    setFileState(id, state) {
+      const item = findManaged(id);
+      if (!item || item.entry.kind !== "file") return;
+      const pinnedNow = item.entry.availability?.pinned === true;
+      setAvailability(item, { state, bytesLocal: state === "local" ? item.entry.size : 0, pinned: pinnedNow });
+    },
   };
 
   /** For the fake host: push `shelf-changed` to the app's ports. */
   const onChange = (listener: () => void) => manage.onChange(listener);
 
-  return { api, dispatch, controller, onChange };
+  return { api, dispatch, controller, onChange: manage.onChange, onAvailabilityChange: manage.onAvailabilityChange };
 }
 
 /** Content a test hands to the app under test over the bridge. */
