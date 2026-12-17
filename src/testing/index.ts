@@ -7083,6 +7083,9 @@ export function createFakeBridgeHost(
   state.onFamilyChange((change) => {
     connectedPorts.forEach((port) => port.postMessage({ protocol: PROTOCOL, kind: "families-changed", change }));
   });
+  state.shelf.onChange(() => {
+    connectedPorts.forEach((port) => port.postMessage({ protocol: PROTOCOL, kind: "shelf-changed" }));
+  });
   // Open `session.localFiles` writers and readers by handle, as Haven keeps them.
   const localFileHandles = new Map<string, MindooDBAppLocalFileWriter | MindooDBAppLocalFileReader>();
   let nextLocalFileHandle = 0;
@@ -9075,7 +9078,7 @@ export {
 export { createMemoryAttachments } from "./memoryAttachments";
 export { type MockInkAnswer, type MockInkController, type MockInkOptions } from "./mockInk";
 export { MOCK_HAVEN_LINK_ORIGIN, MOCK_LINK_TENANT_ID, type MockCreatedLink, type MockLinksController } from "./mockLinks";
-export type { MockBridgedIncomingInput, MockIncomingBridgeController, MockSendAppsController, MockSentContent } from "./mockSendApps";
+export type { MockBridgedIncomingInput, MockIncomingBridgeController, MockSendAppsController, MockSentContent, MockShelfController, MockShelfInput } from "./mockSendApps";
 export { type MockLiveController, type MockLiveSent } from "./mockLive";
 export { type MockGuestsController } from "./mockGuests";
 export { type MockTransferController } from "./mockTransfer";

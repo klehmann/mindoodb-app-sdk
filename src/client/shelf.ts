@@ -1,8 +1,13 @@
 import {
   MINDOODB_APP_SHELF_SNIPPET_MAX_BYTES,
   type MindooDBAppIncomingSender,
+  type MindooDBAppShelfAddInput,
   type MindooDBAppShelfApi,
+  type MindooDBAppShelfContent,
+  type MindooDBAppShelfEntry,
   type MindooDBAppShelfItem,
+  type MindooDBAppShelfManageApi,
+  type MindooDBAppShelfState,
   type MindooDBAppShelfPutResult,
   type MindooDBAppShelfSnippet,
   type MindooDBAppShelfSnippetInput,
@@ -89,9 +94,156 @@ export function cleanShelfSnippet(snippet: MindooDBAppShelfSnippetInput): Mindoo
   return clean;
 }
 
+/** An entry from Haven, checked; `null` when it is not one. */
+export function toShelfEntry(value: unknown): MindooDBAppShelfEntry | null {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  if (typeof raw.id !== "string" || typeof raw.name !== "string" || typeof raw.tenantId !== "string") {
+    return null;
+  }
+  const from = raw.from as MindooDBAppIncomingSender | undefined;
+  const formats = Array.isArray(raw.formats)
+    ? raw.formats.filter((format): format is "html" | "markdown" => format === "html" || format === "markdown")
+    : [];
+  return {
+    id: raw.id,
+    tenantId: raw.tenantId,
+    tenantLabel: typeof raw.tenantLabel === "string" ? raw.tenantLabel : "",
+    name: raw.name,
+    type: typeof raw.type === "string" ? raw.type : "application/octet-stream",
+    kind: raw.kind === "text" || raw.kind === "url" ? raw.kind : "file",
+    size: Number(raw.size) || 0,
+    addedAt: Number(raw.addedAt) || 0,
+    expiresAt: Number(raw.expiresAt) || 0,
+    pinned: raw.pinned === true,
+    ...(typeof raw.preview === "string" ? { preview: raw.preview } : {}),
+    ...(formats.length ? { formats } : {}),
+    ...(from && typeof from.appId === "string" && typeof from.label === "string" ? { from: { ...from } } : {}),
+  };
+}
+
+/** The shelf's state from Haven, checked. */
+export function toShelfState(value: unknown): MindooDBAppShelfState {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const limits = (raw.limits ?? {}) as Record<string, unknown>;
+  return {
+    entries: Array.isArray(raw.entries)
+      ? raw.entries.map(toShelfEntry).filter((entry): entry is MindooDBAppShelfEntry => entry !== null)
+      : [],
+    tenants: Array.isArray(raw.tenants)
+      ? raw.tenants.flatMap((tenant) => {
+          const entry = (tenant ?? {}) as Record<string, unknown>;
+          return typeof entry.tenantId === "string"
+            ? [{ tenantId: entry.tenantId, label: typeof entry.label === "string" ? entry.label : "" }]
+            : [];
+        })
+      : [],
+    targetTenantId: typeof raw.targetTenantId === "string" ? raw.targetTenantId : null,
+    limits: {
+      maxItems: Number(limits.maxItems) || 0,
+      maxBytes: Number(limits.maxBytes) || 0,
+      ttlMs: Number(limits.ttlMs) || 0,
+    },
+  };
+}
+
+/** An item to add as it crosses the bridge: bytes instead of a Blob. */
+export interface MindooDBAppShelfAddPayloadItem extends Omit<MindooDBAppShelfAddInput, "file"> {
+  data?: ArrayBuffer;
+}
+
+export async function toShelfAddPayload(inputs: readonly MindooDBAppShelfAddInput[]): Promise<MindooDBAppShelfAddPayloadItem[]> {
+  return Promise.all(
+    inputs.map(async (input) => {
+      if (!input || (input.kind !== "file" && input.kind !== "text" && input.kind !== "url")) {
+        throw new TypeError("shelf.manage.add needs items of kind file, text or url.");
+      }
+      if (input.kind === "file" && !(input.file instanceof Blob)) {
+        throw new TypeError("A file for the shelf needs its bytes in `file`.");
+      }
+      if (input.kind !== "file" && typeof input.text !== "string") {
+        throw new TypeError("A text or link for the shelf needs `text`.");
+      }
+      const { file, ...rest } = input;
+      const fileName = file instanceof File ? file.name : undefined;
+      return {
+        ...rest,
+        offers: cleanClipboardOffers(rest.offers),
+        ...(file ? { data: await file.arrayBuffer(), type: input.type || file.type || "application/octet-stream" } : {}),
+        ...(rest.name ? {} : fileName ? { name: fileName } : {}),
+      };
+    }),
+  );
+}
+
+/** `session.shelf.manage`: Haven's own shelf app lists and changes the shelf. */
+export class MindooDBAppShelfManageApiImpl implements MindooDBAppShelfManageApi {
+  constructor(private readonly rpc: PortRpcClient) {}
+
+  async state(): Promise<MindooDBAppShelfState> {
+    return toShelfState(await this.rpc.call<unknown>("shelf.state", {}));
+  }
+
+  async read(id: string): Promise<MindooDBAppShelfContent | null> {
+    const result = await this.rpc.call<{ entry?: unknown; data?: unknown; snippet?: unknown } | null>("shelf.read", { id: String(id) });
+    const entry = toShelfEntry(result?.entry);
+    if (!entry || result?.data === undefined) return null;
+    const [snippet] = result.snippet ? toShelfSnippets([result.snippet]) : [];
+    return {
+      entry,
+      file: new File([toBlobPart(result.data)], entry.name, { type: entry.type }),
+      ...(snippet ? { snippet } : {}),
+    };
+  }
+
+  async add(inputs: MindooDBAppShelfAddInput[], options: { tenantId?: string } = {}): Promise<MindooDBAppShelfEntry[]> {
+    const items = await toShelfAddPayload(inputs);
+    const result = await this.rpc.call<{ entries?: unknown[] } | null>("shelf.add", {
+      items,
+      ...(options.tenantId ? { tenantId: String(options.tenantId) } : {}),
+    });
+    return (result?.entries ?? []).map(toShelfEntry).filter((entry): entry is MindooDBAppShelfEntry => entry !== null);
+  }
+
+  async remove(ids: string[]): Promise<void> {
+    await this.rpc.call("shelf.remove", { ids: ids.map(String) });
+  }
+
+  async setPinned(id: string, pinned: boolean): Promise<void> {
+    await this.rpc.call("shelf.setPinned", { id: String(id), pinned: pinned === true });
+  }
+
+  async updateText(id: string, input: { title?: string; text: string; markdown?: string }): Promise<void> {
+    if (!input || typeof input.text !== "string") {
+      throw new TypeError("shelf.manage.updateText needs text.");
+    }
+    await this.rpc.call("shelf.updateText", {
+      id: String(id),
+      text: input.text,
+      ...(typeof input.title === "string" ? { title: input.title } : {}),
+      ...(typeof input.markdown === "string" ? { markdown: input.markdown } : {}),
+    });
+  }
+
+  async setTargetTenant(tenantId: string): Promise<void> {
+    await this.rpc.call("shelf.setTargetTenant", { tenantId: String(tenantId) });
+  }
+
+  onChange(listener: () => void): () => void {
+    return this.rpc.addMessageListener((message) => {
+      if (message.kind === "shelf-changed") {
+        listener();
+      }
+    });
+  }
+}
+
 /** `session.shelf`: the user picks items from Haven's shelf for this app. */
 export class MindooDBAppShelfApiImpl implements MindooDBAppShelfApi {
-  constructor(private readonly rpc: PortRpcClient) {}
+  public readonly manage: MindooDBAppShelfManageApiImpl;
+
+  constructor(private readonly rpc: PortRpcClient) {
+    this.manage = new MindooDBAppShelfManageApiImpl(rpc);
+  }
 
   async pick(options: { types?: string[]; multiple?: boolean } = {}): Promise<MindooDBAppShelfItem[]> {
     try {

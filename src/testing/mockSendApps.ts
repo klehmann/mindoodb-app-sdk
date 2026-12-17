@@ -11,7 +11,7 @@
  */
 import { replyOffers } from "../client/incomingContent";
 import { cleanClipboardContent } from "../client/clipboard";
-import { cleanShelfSnippet, toShelfSnippets } from "../client/shelf";
+import { cleanShelfSnippet, toShelfSnippets, type MindooDBAppShelfAddPayloadItem } from "../client/shelf";
 import { toSendPayload, type MindooDBAppSendPayload } from "../client/sendToApp";
 import type {
   MindooDBAppBridgeIncomingContentMessage,
@@ -25,6 +25,10 @@ import type {
   MindooDBAppOpenAppInput,
   MindooDBAppOpenAppResult,
   MindooDBAppSendApi,
+  MindooDBAppShelfAddInput,
+  MindooDBAppShelfContent,
+  MindooDBAppShelfEntry,
+  MindooDBAppShelfState,
   MindooDBAppSendHints,
   MindooDBAppSendInput,
   MindooDBAppSendResult,
@@ -198,10 +202,154 @@ export interface MockShelfController {
    * or all for `multiple: true`); `null` = the user cancels.
    */
   answerPickText(answer: ((snippets: MindooDBAppShelfSnippet[]) => MindooDBAppShelfSnippet[] | null) | null): void;
+  /** Every item as `shelf.manage` (the shelf app) sees it, newest first. */
+  entries(): MindooDBAppShelfEntry[];
+  /** The tenants with a shelf (default: one, "Test tenant"); the first is the target unless set. */
+  setTenants(tenants: Array<{ tenantId: string; label: string }>): void;
+  /** Whether `shelf.manage` answers (default true); false plays a Haven that keeps it from this app (`not-allowed`). */
+  allowManage(allowed: boolean): void;
 }
 
-/** Haven's shelf as the mocks play it (`session.shelf.pick`). */
+interface MockManagedItem {
+  entry: MindooDBAppShelfEntry;
+  file: File;
+  snippet?: MindooDBAppShelfSnippet;
+}
+
+const MOCK_SHELF_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function notAllowedError() {
+  return Object.assign(new Error("Only Haven's shelf app manages the shelf."), { code: "not-allowed" });
+}
+
+/** Haven's shelf as the mocks play it (`session.shelf.pick`, and `shelf.manage` for the shelf app). */
 export function createMockShelf() {
+  // --- shelf.manage: every item with its tenant, as the shelf app sees them ---
+  let tenants: Array<{ tenantId: string; label: string }> = [{ tenantId: "tenant-test", label: "Test tenant" }];
+  let targetTenantId: string | null = null;
+  let manageAllowed = true;
+  let managed: MockManagedItem[] = [];
+  let nextId = 0;
+  const changeListeners = new Set<() => void>();
+  const changed = () => changeListeners.forEach((listener) => listener());
+  const target = () => (targetTenantId && tenants.some((t) => t.tenantId === targetTenantId) ? targetTenantId : tenants[0]?.tenantId ?? "tenant-test");
+  const tenantLabel = (tenantId: string) => tenants.find((t) => t.tenantId === tenantId)?.label ?? "";
+
+  function addManaged(input: Omit<MindooDBAppShelfAddInput, "file"> & { file?: Blob }, tenantId = target()): MindooDBAppShelfEntry {
+    const now = Date.now();
+    const text = input.kind === "file" ? undefined : input.text ?? "";
+    const name =
+      input.name?.trim() ||
+      (input.file instanceof File ? input.file.name : "") ||
+      (text !== undefined ? text.split("\n")[0]!.trim().slice(0, 80) : "") ||
+      (input.kind === "file" ? "file" : "Text");
+    const type = input.kind === "file" ? input.type || input.file?.type || "application/octet-stream" : input.kind === "url" ? "text/uri-list" : "text/plain";
+    const file =
+      input.kind === "file" ? new File([input.file ?? new Blob()], name, { type }) : new File([text ?? ""], name, { type });
+    const formats = (["html", "markdown"] as const).filter((format) => typeof input[format] === "string" && input[format]);
+    const entry: MindooDBAppShelfEntry = {
+      id: `mock-shelf-${++nextId}`,
+      tenantId,
+      tenantLabel: tenantLabel(tenantId),
+      name,
+      type,
+      kind: input.kind,
+      size: file.size,
+      addedAt: now,
+      expiresAt: now + MOCK_SHELF_TTL_MS,
+      pinned: input.pinned === true,
+      ...(text !== undefined ? { preview: text.slice(0, 280) } : {}),
+      ...(formats.length ? { formats: [...formats] } : {}),
+      ...(input.from ? { from: { ...input.from } } : {}),
+    };
+    const snippet: MindooDBAppShelfSnippet | undefined =
+      text !== undefined
+        ? {
+            title: name,
+            text,
+            ...(input.html ? { html: input.html } : {}),
+            ...(input.markdown ? { markdown: input.markdown } : {}),
+            ...(input.offers?.length ? { offers: input.offers.map((offer) => ({ ...offer })) } : {}),
+            pinned: entry.pinned,
+            ...(input.from ? { from: { ...input.from } } : {}),
+          }
+        : undefined;
+    managed = [{ entry, file, ...(snippet ? { snippet } : {}) }, ...managed];
+    return { ...entry };
+  }
+
+  function findManaged(id: string) {
+    return managed.find((item) => item.entry.id === id) ?? null;
+  }
+
+  const manageState = (): MindooDBAppShelfState => ({
+    entries: managed.map((item) => ({ ...item.entry, tenantLabel: tenantLabel(item.entry.tenantId) })),
+    tenants: tenants.map((t) => ({ ...t })),
+    targetTenantId: target(),
+    limits: { maxItems: 100, maxBytes: 200 * 1024 * 1024, ttlMs: MOCK_SHELF_TTL_MS },
+  });
+
+  const manage = {
+    async state() {
+      if (!manageAllowed) throw notAllowedError();
+      return manageState();
+    },
+    async read(id: string): Promise<MindooDBAppShelfContent | null> {
+      if (!manageAllowed) throw notAllowedError();
+      const item = findManaged(id);
+      return item
+        ? { entry: { ...item.entry }, file: item.file, ...(item.snippet ? { snippet: { ...item.snippet } } : {}) }
+        : null;
+    },
+    async add(inputs: MindooDBAppShelfAddInput[], options: { tenantId?: string } = {}) {
+      if (!manageAllowed) throw notAllowedError();
+      const added = inputs.map((input) => addManaged(input, options.tenantId ?? target()));
+      changed();
+      return added;
+    },
+    async remove(ids: string[]) {
+      if (!manageAllowed) throw notAllowedError();
+      managed = managed.filter((item) => !ids.includes(item.entry.id));
+      changed();
+    },
+    async setPinned(id: string, pinned: boolean) {
+      if (!manageAllowed) throw notAllowedError();
+      const item = findManaged(id);
+      if (item) {
+        item.entry = { ...item.entry, pinned };
+        if (item.snippet) item.snippet = { ...item.snippet, pinned };
+      }
+      changed();
+    },
+    async updateText(id: string, input: { title?: string; text: string; markdown?: string }) {
+      if (!manageAllowed) throw notAllowedError();
+      const item = findManaged(id);
+      if (item && item.snippet) {
+        const title = input.title?.trim() || input.text.split("\n")[0]!.trim().slice(0, 80) || item.entry.name;
+        item.snippet = {
+          ...item.snippet,
+          title,
+          text: input.text,
+          ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
+        };
+        item.file = new File([input.text], title, { type: item.entry.type });
+        item.entry = { ...item.entry, name: title, preview: input.text.slice(0, 280), size: item.file.size };
+      }
+      changed();
+    },
+    async setTargetTenant(tenantId: string) {
+      if (!manageAllowed) throw notAllowedError();
+      targetTenantId = tenantId;
+      changed();
+    },
+    onChange(listener: () => void) {
+      changeListeners.add(listener);
+      return () => {
+        changeListeners.delete(listener);
+      };
+    },
+  };
+
   let shelf: MindooDBAppShelfItem[] = [];
   const pickLog: Array<{ types: string[]; multiple: boolean }> = [];
   let answer: ((items: MindooDBAppShelfItem[]) => MindooDBAppShelfItem[] | null) | null | undefined;
@@ -235,6 +383,8 @@ export function createMockShelf() {
 
   function putSnippet(input: MindooDBAppShelfSnippetInput & { pinned?: boolean; from?: MindooDBAppIncomingSender }) {
     const clean = cleanShelfSnippet(input);
+    addManaged({ kind: "text", name: clean.title, text: clean.text, html: clean.html, markdown: clean.markdown, offers: clean.offers, pinned: input.pinned, from: input.from });
+    changed();
     const [snippet] = toShelfSnippets([
       { ...clean, title: clean.title ?? clean.text.split("\n")[0]!.trim().slice(0, 80), pinned: input.pinned === true, from: input.from },
     ]);
@@ -249,6 +399,7 @@ export function createMockShelf() {
   }
 
   const api: MindooDBAppShelfApi = {
+    manage,
     async pick(options) {
       return pick(options);
     },
@@ -262,6 +413,49 @@ export function createMockShelf() {
   };
 
   async function dispatch(method: string, params: unknown) {
+    const input = (params ?? {}) as Record<string, unknown>;
+    switch (method) {
+      case "shelf.state":
+        return { result: await manage.state() };
+      case "shelf.read": {
+        const content = await manage.read(String(input.id));
+        if (!content) return { result: null };
+        return {
+          result: {
+            entry: content.entry,
+            data: new Uint8Array(await content.file.arrayBuffer()),
+            ...(content.snippet ? { snippet: content.snippet } : {}),
+          },
+        };
+      }
+      case "shelf.add": {
+        const items = (Array.isArray(input.items) ? input.items : []) as MindooDBAppShelfAddPayloadItem[];
+        const entries = await manage.add(
+          items.map(({ data, ...rest }) => ({
+            ...rest,
+            ...(data !== undefined ? { file: new Blob([data], { type: rest.type ?? "" }) } : {}),
+          })),
+          typeof input.tenantId === "string" ? { tenantId: input.tenantId } : {},
+        );
+        return { result: { entries } };
+      }
+      case "shelf.remove":
+        await manage.remove(Array.isArray(input.ids) ? input.ids.map(String) : []);
+        return { result: { ok: true } };
+      case "shelf.setPinned":
+        await manage.setPinned(String(input.id), input.pinned === true);
+        return { result: { ok: true } };
+      case "shelf.updateText":
+        await manage.updateText(String(input.id), {
+          text: String(input.text ?? ""),
+          ...(typeof input.title === "string" ? { title: input.title } : {}),
+          ...(typeof input.markdown === "string" ? { markdown: input.markdown } : {}),
+        });
+        return { result: { ok: true } };
+      case "shelf.setTargetTenant":
+        await manage.setTargetTenant(String(input.tenantId));
+        return { result: { ok: true } };
+    }
     if (method === "shelf.put") {
       putSnippet(((params ?? {}) as { snippet: MindooDBAppShelfSnippetInput }).snippet);
       return { result: { status: "accepted" } };
@@ -270,8 +464,7 @@ export function createMockShelf() {
       return { result: { snippets: pickText((params ?? {}) as { multiple?: boolean }) } };
     }
     if (method !== "shelf.pick") return undefined;
-    const input = (params ?? {}) as { types?: string[]; multiple?: boolean };
-    const items = pick(input);
+    const items = pick((params ?? {}) as { types?: string[]; multiple?: boolean });
     return {
       result: {
         items: await Promise.all(
@@ -302,6 +495,16 @@ export function createMockShelf() {
         }),
         ...shelf,
       ];
+      // The shelf app sees them as well.
+      for (const input of items) {
+        const kind = input.kind ?? (typeof input.data === "string" ? "text" : "file");
+        addManaged(
+          kind === "file"
+            ? { kind, name: input.name, type: input.type, file: typeof input.data === "string" ? new Blob([input.data]) : input.data, from: input.from }
+            : { kind, name: input.name, text: typeof input.data === "string" ? input.data : "", from: input.from },
+        );
+      }
+      changed();
     },
     items: () => shelf.map((item) => ({ name: item.name, type: item.type, kind: item.kind })),
     picks: () => pickLog.map((entry) => ({ ...entry, types: [...entry.types] })),
@@ -317,9 +520,20 @@ export function createMockShelf() {
     answerPickText(next) {
       textAnswer = next;
     },
+    entries: () => manageState().entries,
+    setTenants(next) {
+      tenants = next.map((t) => ({ ...t }));
+      changed();
+    },
+    allowManage(allowed) {
+      manageAllowed = allowed;
+    },
   };
 
-  return { api, dispatch, controller };
+  /** For the fake host: push `shelf-changed` to the app's ports. */
+  const onChange = (listener: () => void) => manage.onChange(listener);
+
+  return { api, dispatch, controller, onChange };
 }
 
 /** Content a test hands to the app under test over the bridge. */

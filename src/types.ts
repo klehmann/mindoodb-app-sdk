@@ -1728,6 +1728,12 @@ export interface MindooDBAppBridgeHostFocusChangedMessage {
  * Host → app: whether Haven now shows this launch in its small floating window
  * (see {@link MindooDBAppSession.setFloating}).
  */
+/** Haven tells the shelf app that the shelf changed ({@link MindooDBAppShelfManageApi.onChange}). */
+export interface MindooDBAppBridgeShelfChangedMessage {
+  protocol: "mindoodb-app-bridge";
+  kind: "shelf-changed";
+}
+
 export interface MindooDBAppBridgeFloatingChangedMessage {
   protocol: "mindoodb-app-bridge";
   kind: "floating-changed";
@@ -2230,6 +2236,102 @@ export type MindooDBAppShelfPutResult =
  * An app cannot list the shelf: it asks the user to pick, e.g. Mindoo Mail's
  * "Attach from shelf" or an editor's "Paste from shelf …".
  */
+/** An item on the shelf as the shelf app sees it ({@link MindooDBAppShelfManageApi}). */
+export interface MindooDBAppShelfEntry {
+  /** Opaque id, unique across the tenants' shelves. */
+  id: string;
+  /** The tenant whose shelf holds the item; every tenant has a shelf of its own. */
+  tenantId: string;
+  /** That tenant's name as Haven shows it. */
+  tenantLabel: string;
+  /** File name, or a short label for a text or link. */
+  name: string;
+  /** MIME type; `text/plain` or `text/uri-list` for texts and links. */
+  type: string;
+  kind: "file" | "text" | "url";
+  /** Bytes of a file, characters of a text. */
+  size: number;
+  /** Epoch milliseconds. */
+  addedAt: number;
+  /** When the item leaves the shelf; ignored while it is pinned. */
+  expiresAt: number;
+  /** Pinned items (text modules) stay until the user takes them off. */
+  pinned: boolean;
+  /** The start of a text or link, for a list. */
+  preview?: string;
+  /** Formats a text snippet has besides plain text. */
+  formats?: Array<"html" | "markdown">;
+  /** The app it was put on the shelf from. */
+  from?: MindooDBAppIncomingSender;
+}
+
+/** The shelf as a whole ({@link MindooDBAppShelfManageApi.state}). */
+export interface MindooDBAppShelfState {
+  /** Every tenant's items, newest first. */
+  entries: MindooDBAppShelfEntry[];
+  /** Tenants that have a shelf on this device, in Haven's order. */
+  tenants: Array<{ tenantId: string; label: string }>;
+  /** The tenant new items go to unless {@link MindooDBAppShelfManageApi.add} names one. */
+  targetTenantId: string | null;
+  /** Per tenant: at most `maxItems` items and `maxBytes` bytes; unpinned items leave after `ttlMs`. */
+  limits: { maxItems: number; maxBytes: number; ttlMs: number };
+}
+
+/** Something the shelf app puts on the shelf ({@link MindooDBAppShelfManageApi.add}). */
+export interface MindooDBAppShelfAddInput {
+  kind: "file" | "text" | "url";
+  /** File name; for a text or link a short label (Haven takes the first line without one). */
+  name?: string;
+  /** MIME type of a file; defaults to the file's own type. */
+  type?: string;
+  /** The bytes of a file. */
+  file?: Blob;
+  /** The text of a text or link. */
+  text?: string;
+  html?: string;
+  markdown?: string;
+  offers?: MindooDBAppContentOffer[];
+  pinned?: boolean;
+  /** The app the item came from, e.g. the source of a drop. */
+  from?: MindooDBAppIncomingSender;
+}
+
+/** One item with its content ({@link MindooDBAppShelfManageApi.read}). */
+export interface MindooDBAppShelfContent {
+  entry: MindooDBAppShelfEntry;
+  /** A file's bytes; texts and links as UTF-8 text too. */
+  file: File;
+  /** A text or link with every format it was put on the shelf with. */
+  snippet?: MindooDBAppShelfSnippet;
+}
+
+/**
+ * Managing the shelf: listing, reading and changing every item. Haven answers
+ * these only for its own shelf app, the one it installs itself; any other app
+ * gets the error `not-allowed` and keeps the user's gestures {@link MindooDBAppShelfApi.pick},
+ * {@link MindooDBAppShelfApi.pickText} and {@link MindooDBAppShelfApi.put}.
+ * A Haven without it answers `method-not-found`.
+ */
+export interface MindooDBAppShelfManageApi {
+  state(): Promise<MindooDBAppShelfState>;
+  /** `null` when the item is no longer on the shelf. */
+  read(id: string): Promise<MindooDBAppShelfContent | null>;
+  /**
+   * Puts items on the shelf of `tenantId` (default: the target tenant). Fails with
+   * `shelf-full` when they do not fit, with a message in the user's language.
+   */
+  add(inputs: MindooDBAppShelfAddInput[], options?: { tenantId?: string }): Promise<MindooDBAppShelfEntry[]>;
+  /** Takes items off for good: deleted and purged on every device. */
+  remove(ids: string[]): Promise<void>;
+  setPinned(id: string, pinned: boolean): Promise<void>;
+  /** Changes a text snippet's title, text and Markdown. */
+  updateText(id: string, input: { title?: string; text: string; markdown?: string }): Promise<void>;
+  /** The tenant new items go to; Haven remembers it for the user. */
+  setTargetTenant(tenantId: string): Promise<void>;
+  /** Called when anything on the shelf changed: this app, another app, a sync, expiry. */
+  onChange(listener: () => void): () => void;
+}
+
 export interface MindooDBAppShelfApi {
   /**
    * Shows Haven's shelf for the user to pick items for this app. `types` are MIME
@@ -2251,6 +2353,8 @@ export interface MindooDBAppShelfApi {
    * else `text`.
    */
   pickText(options?: { multiple?: boolean }): Promise<MindooDBAppShelfSnippet[]>;
+  /** For Haven's own shelf app only; see {@link MindooDBAppShelfManageApi}. */
+  manage: MindooDBAppShelfManageApi;
 }
 
 const SHELF_MENU_LABELS: Record<string, { put: string; paste: string }> = {
@@ -4243,6 +4347,7 @@ export type MindooDBAppBridgePortMessage =
   | MindooDBAppBridgeWorkspaceFocusRequestedMessage
   | MindooDBAppBridgeHostFocusChangedMessage
   | MindooDBAppBridgeFloatingChangedMessage
+  | MindooDBAppBridgeShelfChangedMessage
   | MindooDBAppBridgeAgentInvokeMessage
   | MindooDBAppBridgeAgentResultMessage
   | MindooDBAppBridgeDragOverMessage
