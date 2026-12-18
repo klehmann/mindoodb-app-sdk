@@ -463,6 +463,7 @@ describe("mindoodb-app-sdk/testing", () => {
         keep: true,
       },
       heads: expect.any(Array),
+      version: expect.any(String),
       attachments: [],
       updatedAt: expect.any(String),
       decryptionKeyId: "default",

@@ -2174,6 +2174,33 @@ An id in `dependencyIds` may name a revision the timeline does not list, because
 
 `decryptionKeyId` is per revision, so a document whose key changed over its life shows that in the timeline — useful when deciding which key to grant before handing an old version to someone. It follows the same rule as on `documents.get`: absent for person-encrypted revisions.
 
+### Pinning a state: versions and approvals
+
+Every loaded document carries `version`, an opaque id of exactly that state — including which edits from other devices it contains. Store it to pin a state, for example when someone approves a text, and use the history API to check it later. The SDK does not prescribe what an approval looks like: put the version under any field name, usually in a separate approval document so the approval itself does not change the approved document.
+
+```ts
+import { captureDocumentVersion } from "mindoodb-app-sdk";
+
+// The document object the reviewer has on screen — not one loaded again on click.
+const captured = await captureDocumentVersion(shownDocument);
+await db.documents.create({
+  set: { form: "approval", article: captured.docId, state: captured.version },
+  decryptionKeyId: captured.decryptionKeyId, // same readers as the article
+});
+
+// Later, or on another device:
+const approved = await db.documents.getAtVersion(articleId, approval.data.state);
+const relation = await db.documents.compareVersions(articleId, approval.data.state);
+// "equal": unchanged since the approval; "before": changed since; "unknown": not resolvable here yet
+const since = await db.documents.changesSince(articleId, approval.data.state, { details: true });
+// since.changes: who, when (author clock and witness `receivedAt`), which fields,
+// and `concurrent: true` for edits made in parallel that were merged in later
+```
+
+`getAtVersion` replays only the changes the version contains. An edit made offline before the approval that syncs afterwards is merged into the live document, but never into the approved state — publish `getAtVersion(approved)` rather than the live document when only approved content counts. For deadlines, judge late changes by `receivedAt` (signed by the witnessing server) rather than `timestamp` (the author's clock).
+
+To keep a copy of the approved content for quick access, store `captured.data` and `captured.contentHash`, encrypted with the article's key. `verifyCapturedVersion(db.documents, captured)` checks later that the copy still matches its version.
+
 ### A database at a past date
 
 `session.openDatabase(id, { timeTravelDate })` opens a granted database read-only as it stood at a moment, next to the live handle. Everything the handle answers is as of the cutoff: `documents.get`, `list`, `query` (from that moment's summary), history and attachments. Writes are rejected with `forbidden`; `createViewNavigator` does not accept a snapshot handle's id. It needs the `history` capability.
@@ -3757,6 +3784,9 @@ Host-kept key/value state, the only durable storage a hosted app has. See [Stora
 | `getAtTimestamp(docId, timestamp)` | `Promise<MindooDBAppHistoricalDocument>`     |
 | `getAtRevision(docId, revisionId, opts?)` | `Promise<MindooDBAppHistoricalDocument>` |
 | `getAtHeads(docId, headIds)`       | `Promise<MindooDBAppHistoricalDocument>`     |
+| `getAtVersion(docId, version)`     | `Promise<MindooDBAppHistoricalDocument>`     |
+| `compareVersions(docId, a, b?)`    | `Promise<MindooDBAppVersionRelation>`        |
+| `changesSince(docId, version, opts?)` | `Promise<MindooDBAppVersionChanges>`      |
 
 `getAutomergeSnapshot` and `applyAutomergeChanges` are **discouraged** escape-hatch APIs for binary Automerge sync. Prefer `set`/`unset` and JSON patches (`text`, `richText`, `json`) instead. See [Automerge binary sync (advanced)](#automerge-binary-sync-advanced).
 
@@ -3852,6 +3882,9 @@ interface MindooDBAppUpdateDocumentInput {
 | `createMindooDBTextBuffer(options)`        | Create an editor-friendly buffer for granular collaborative text edits on a document field  |
 | `createMindooDBRichTextHandle(options)`    | Create an editor-friendly handle for collaborative rich-text span snapshots on a document field |
 | `canPreviewAttachment(fileName, mimeType)` | Check if Haven can preview a file (returns mode or `null`)                                  |
+| `captureDocumentVersion(document)`         | Version, content, content hash and key of a document state, e.g. for an approval            |
+| `documentContentHash(data)`                | SHA-256 over canonical JSON of document fields                                              |
+| `verifyCapturedVersion(documents, captured)` | Whether a stored copy still matches the state its version names                           |
 | `describeAttachmentAvailability(row, storage, locale)` | Icon, tooltip, progress and pin action for an attachment-list row, in Haven's languages |
 | `createViewLanguage<T>()`                  | Create a typed expression builder for view definitions                                      |
 | `abbreviateCanonicalName(value)`           | Convert a canonical Notes-style name like `cn=Jane/ou=Dev/o=Mindoo` to `Jane/Dev/Mindoo`    |
