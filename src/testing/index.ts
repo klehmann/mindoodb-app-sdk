@@ -117,6 +117,9 @@ import type {
   MindooDBAppCreateFolderInput,
   MindooDBAppIdentityApi,
   MindooDBAppRevisionVerification,
+  MindooDBAppVersionChange,
+  MindooDBAppVersionChanges,
+  MindooDBAppVersionRelation,
   MindooDBAppSignStatementInput,
   MindooDBAppTimestampApi,
   MindooDBAppTimestampInput,
@@ -3251,6 +3254,98 @@ async function mockSha256Hex(value: string): Promise<string | null> {
     .join("");
 }
 
+/*
+ * Document versions, mocked. The token is the sorted head list, like Haven's;
+ * apps must not rely on that. Haven resolves a version against the signed
+ * entry DAG; the mock resolves it against the Automerge change graph
+ * (`automerge: true`) or, otherwise, the linear revision timeline.
+ */
+const MOCK_VERSION_PREFIX = "v1.";
+
+function encodeMockDocumentVersion(heads: readonly string[]): string {
+  return MOCK_VERSION_PREFIX + [...heads].sort().join(".");
+}
+
+function mockDocumentVersion(heads: readonly string[] | undefined): { version?: string } {
+  return heads && heads.length > 0 ? { version: encodeMockDocumentVersion(heads) } : {};
+}
+
+function decodeMockDocumentVersion(version: unknown): string[] | null {
+  if (typeof version !== "string" || !version.startsWith(MOCK_VERSION_PREFIX)) return null;
+  const heads = version.slice(MOCK_VERSION_PREFIX.length).split(".").filter(Boolean);
+  return heads.length > 0 ? heads : null;
+}
+
+/** One node of a mock document's change graph. */
+interface MockVersionNode {
+  id: string;
+  deps: string[];
+  timestamp: number;
+  authorLabel?: string;
+  actor?: string;
+  isDeleted?: boolean;
+  paths: () => string[];
+}
+
+function mockClosure(graph: Map<string, MockVersionNode>, heads: readonly string[]): Set<string> {
+  const seen = new Set<string>();
+  const stack = [...heads];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const dep of graph.get(id)?.deps ?? []) stack.push(dep);
+  }
+  return seen;
+}
+
+function mockVersionRelation(
+  graph: Map<string, MockVersionNode>,
+  a: readonly string[] | null,
+  b: readonly string[] | null,
+): MindooDBAppVersionRelation {
+  if (!a || !b || ![...a, ...b].every((id) => graph.has(id))) return "unknown";
+  const setA = new Set(a);
+  if (setA.size === new Set(b).size && b.every((id) => setA.has(id))) return "equal";
+  const closureA = mockClosure(graph, a);
+  const closureB = mockClosure(graph, b);
+  const aInB = a.every((id) => closureB.has(id));
+  const bInA = b.every((id) => closureA.has(id));
+  if (aInB && !bInA) return "before";
+  if (bInA && !aInB) return "after";
+  return aInB ? "equal" : "concurrent";
+}
+
+/** Readable field paths of Automerge patches: `chapters[].text`, like MindooDB's. */
+function mockPatchPaths(patches: Array<{ action: string; path: Array<string | number> }>): string[] {
+  const paths = new Set<string>();
+  for (const patch of patches) {
+    // A text edit names the character position; the field is what changed.
+    const segments =
+      (patch.action === "splice" || patch.action === "del") && typeof patch.path.at(-1) === "number"
+        ? patch.path.slice(0, -1)
+        : patch.path;
+    let path = "";
+    for (const segment of segments) {
+      if (typeof segment === "number") path += "[]";
+      else path += path ? `.${segment}` : segment;
+    }
+    if (path) paths.add(path);
+  }
+  return [...paths].sort();
+}
+
+/** Top-level fields that differ between two plain states (the linear mock). */
+function mockChangedFields(
+  before: Record<string, unknown> | undefined,
+  after: Record<string, unknown> | undefined,
+): string[] {
+  const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
+  return [...keys]
+    .filter((key) => JSON.stringify(before?.[key]) !== JSON.stringify(after?.[key]))
+    .sort();
+}
+
 /** One stored state of a mock document. */
 interface MockRevision {
   timestamp: number;
@@ -3377,10 +3472,66 @@ function createDatabaseHandle(
       revisionId: revisionId ?? mockRevisionId(docId, index),
       timestamp: revision.timestamp,
       heads: revision.heads ? [...revision.heads] : [],
+      ...mockDocumentVersion(revision.heads),
       state: revision.isDeleted ? "deleted" : "exists",
       data: revision.isDeleted ? null : structuredClone(revision.data),
       attachments: structuredClone(revision.attachments),
     };
+  }
+
+  /**
+   * The change graph of one document: Automerge changes when the document has
+   * Automerge bytes, else one node per revision of the linear timeline.
+   */
+  function versionGraph(docId: string): {
+    graph: Map<string, MockVersionNode>;
+    order: string[];
+    doc?: Automerge.Doc<Record<string, unknown>>;
+  } {
+    const graph = new Map<string, MockVersionNode>();
+    const order: string[] = [];
+    const stored = storedDocuments.get(docId);
+    const timeline = revisions.get(docId) ?? [];
+    if (stored?.automergeBinary) {
+      const doc = Automerge.load<Record<string, unknown>>(stored.automergeBinary);
+      for (const bytes of Automerge.getAllChanges(doc)) {
+        const change = Automerge.decodeChange(bytes);
+        // The revision that first showed the change: its author and save time.
+        const revision = timeline.find((entry) => entry.heads?.includes(change.hash));
+        graph.set(change.hash, {
+          id: change.hash,
+          deps: [...change.deps],
+          timestamp: revision?.timestamp ?? change.time * 1000,
+          authorLabel: revision?.authorLabel,
+          actor: change.actor,
+          paths: () => mockPatchPaths(Automerge.diff(doc, change.deps, [change.hash])),
+        });
+        order.push(change.hash);
+      }
+      return { graph, order, doc };
+    }
+    let previous: MockRevision | undefined;
+    for (const revision of timeline) {
+      const id = revision.heads?.length === 1 ? revision.heads[0]! : undefined;
+      if (id && !graph.has(id)) {
+        const before = previous;
+        graph.set(id, {
+          id,
+          deps: before?.heads ? [...before.heads] : [],
+          timestamp: revision.timestamp,
+          authorLabel: revision.authorLabel,
+          isDeleted: revision.isDeleted && before?.isDeleted !== true,
+          paths: () => mockChangedFields(before?.data, revision.data),
+        });
+        order.push(id);
+      }
+      previous = revision;
+    }
+    return { graph, order };
+  }
+
+  function currentHeads(docId: string): string[] {
+    return [...(storedDocuments.get(docId)?.heads ?? [])];
   }
 
   for (const seed of definition.documents ?? []) {
@@ -3528,6 +3679,7 @@ function createDatabaseHandle(
       attachments: structuredClone(stored.attachments ?? []),
       updatedAt: stored.updatedAt,
       ...mockDecryptionKeyId(stored),
+      ...mockDocumentVersion(stored.heads),
     };
   }
 
@@ -3699,6 +3851,7 @@ function createDatabaseHandle(
           : [],
         updatedAt: document.updatedAt,
         ...mockDecryptionKeyId(document),
+        ...mockDocumentVersion(document.heads),
       };
     },
     async getRichText(docId, path, _options) {
@@ -3806,6 +3959,7 @@ function createDatabaseHandle(
             : [],
           updatedAt: document.updatedAt,
           ...mockDecryptionKeyId(document),
+        ...mockDocumentVersion(document.heads),
         },
         heads: mergedHeads,
         changesSince,
@@ -3857,6 +4011,7 @@ function createDatabaseHandle(
               : [],
             updatedAt: existing.updatedAt,
             ...mockDecryptionKeyId(existing),
+            ...mockDocumentVersion(existing.heads),
           };
         }
       }
@@ -3923,6 +4078,7 @@ function createDatabaseHandle(
           attachments: [],
           updatedAt: createdAt,
           ...mockDecryptionKeyId(stored),
+      ...mockDocumentVersion(stored.heads),
         };
       }
       const created = {
@@ -3947,6 +4103,7 @@ function createDatabaseHandle(
       return {
         ...created,
         ...mockDecryptionKeyId(stored),
+      ...mockDocumentVersion(stored.heads),
       };
     },
     async createMany(inputs) {
@@ -3989,7 +4146,7 @@ function createDatabaseHandle(
       };
       storedDocuments.set(docId, stored);
       notifyLiveQueries();
-      return { ...updated, ...mockDecryptionKeyId(stored) };
+      return { ...updated, ...mockDecryptionKeyId(stored), ...mockDocumentVersion(stored.heads) };
     },
     async addRecipients(docId, recipients, options) {
       const existing = storedDocuments.get(docId);
@@ -4175,6 +4332,7 @@ function createDatabaseHandle(
           revisionId: mockRevisionId(docId, index),
           timestamp: revision.timestamp,
           ...(revision.heads ? { heads: [...revision.heads] } : {}),
+          ...mockDocumentVersion(revision.heads),
           publicKey: revision.authorLabel ?? "mock-user",
           ...(revision.authorLabel ? { identityLabel: revision.authorLabel } : {}),
           isDeleted: revision.isDeleted,
@@ -4214,6 +4372,79 @@ function createDatabaseHandle(
         data: null,
         attachments: [],
       };
+    },
+    async getAtVersion(docId: string, version: string): Promise<MindooDBAppHistoricalDocument> {
+      const heads = decodeMockDocumentVersion(version);
+      const missing: MindooDBAppHistoricalDocument = {
+        id: docId,
+        timestamp: Date.now(),
+        heads: [],
+        state: "missing",
+        data: null,
+        attachments: [],
+      };
+      if (!heads) return missing;
+      const { graph, doc } = versionGraph(docId);
+      if (!heads.every((id) => graph.has(id))) return missing;
+      // A saved revision with exactly these heads also knows deletion and attachments.
+      const timeline = revisions.get(docId) ?? [];
+      const wanted = encodeMockDocumentVersion(heads);
+      for (let index = timeline.length - 1; index >= 0; index -= 1) {
+        const revisionHeads = timeline[index]!.heads;
+        if (revisionHeads?.length && encodeMockDocumentVersion(revisionHeads) === wanted) {
+          return historicalDocument(docId, index, timeline[index]!.timestamp);
+        }
+      }
+      if (!doc) return missing;
+      const newest = Math.max(...heads.map((id) => graph.get(id)!.timestamp));
+      return {
+        id: docId,
+        timestamp: newest,
+        heads: [...heads],
+        version: wanted,
+        state: "exists",
+        data: projectMockAutomergeValue(Automerge.view(doc, heads)) as Record<string, unknown>,
+        attachments: [],
+      };
+    },
+    async compareVersions(docId: string, a: string, b?: string): Promise<MindooDBAppVersionRelation> {
+      const { graph } = versionGraph(docId);
+      const headsB = b === undefined ? currentHeads(docId) : decodeMockDocumentVersion(b);
+      return mockVersionRelation(graph, decodeMockDocumentVersion(a), headsB && headsB.length > 0 ? headsB : null);
+    },
+    async changesSince(
+      docId: string,
+      version: string,
+      changeOptions?: { details?: boolean },
+    ): Promise<MindooDBAppVersionChanges> {
+      const { graph, order } = versionGraph(docId);
+      const current = currentHeads(docId);
+      const since = decodeMockDocumentVersion(version);
+      const relation = mockVersionRelation(graph, since, current.length > 0 ? current : null);
+      const result: MindooDBAppVersionChanges = {
+        currentVersion: encodeMockDocumentVersion(current),
+        relation,
+        changes: [],
+      };
+      if (!since || relation === "unknown" || relation === "equal") return result;
+      const known = mockClosure(graph, since);
+      const reachable = mockClosure(graph, current);
+      for (const id of order) {
+        if (known.has(id) || !reachable.has(id)) continue;
+        const node = graph.get(id)!;
+        const ancestors = mockClosure(graph, [id]);
+        const change: MindooDBAppVersionChange = {
+          revisionId: id,
+          timestamp: node.timestamp,
+          publicKey: node.authorLabel ?? node.actor ?? "mock-user",
+          ...(node.authorLabel ? { identityLabel: node.authorLabel } : {}),
+          concurrent: !since.every((head) => ancestors.has(head)),
+          ...(node.isDeleted ? { isDeleted: true } : {}),
+          ...(changeOptions?.details ? { paths: node.paths() } : {}),
+        };
+        result.changes.push(change);
+      }
+      return result;
     },
     async listVerification(): Promise<MindooDBAppRevisionVerification[]> {
       return [];
@@ -8081,6 +8312,26 @@ export function createFakeBridgeHost(
           .documents.getAtHeads(
             String(params.docId),
             Array.isArray(params.headIds) ? params.headIds.map(String) : [],
+          );
+      case "documents.history.getAtVersion":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.getAtVersion(String(params.docId), String(params.version));
+      case "documents.history.compareVersions":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.compareVersions(
+            String(params.docId),
+            String(params.a),
+            params.b === undefined ? undefined : String(params.b),
+          );
+      case "documents.history.changesSince":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.changesSince(
+            String(params.docId),
+            String(params.version),
+            params.details === true ? { details: true } : undefined,
           );
       case "documents.history.listVerification":
         return await state

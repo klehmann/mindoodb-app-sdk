@@ -1388,6 +1388,26 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
           docId,
           headIds,
         }),
+      getAtVersion: async (docId, version) =>
+        await this.rpc.call("documents.history.getAtVersion", {
+          databaseId: this.databaseId,
+          docId,
+          version,
+        }),
+      compareVersions: async (docId, a, b) =>
+        await this.rpc.call("documents.history.compareVersions", {
+          databaseId: this.databaseId,
+          docId,
+          a,
+          ...(b === undefined ? {} : { b }),
+        }),
+      changesSince: async (docId, version, options) =>
+        await this.rpc.call("documents.history.changesSince", {
+          databaseId: this.databaseId,
+          docId,
+          version,
+          ...(options?.details ? { details: true } : {}),
+        }),
       listVerification: async (docId, revisionIds) =>
         await this.rpc.call("documents.history.listVerification", {
           databaseId: this.databaseId,
