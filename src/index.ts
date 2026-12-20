@@ -98,6 +98,12 @@ export type {
   MindooDBAppFilesPermission,
 } from "./appDefinition";
 export { canPreviewAttachment } from "./attachmentPreview";
+export {
+  captureDocumentVersion,
+  documentContentHash,
+  verifyCapturedVersion,
+  type MindooDBAppCapturedVersion,
+} from "./documentVersions";
 export { eventSiteHostLabel, eventSiteOrigin, parseEventSiteUrl, type MindooDBAppEventSiteApp } from "./eventGateway";
 export { applyHostProfileColors, hostProfileId } from "./hostProfile";
 export {

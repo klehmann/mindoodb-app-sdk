@@ -679,6 +679,14 @@ export interface MindooDBAppDocument {
   data: Record<string, unknown>;
   /** Current Automerge heads for causal text edit reconciliation. */
   heads?: string[];
+  /**
+   * Opaque id of exactly the state returned here — see
+   * {@link MindooDBAppDocumentVersion}. Store it to pin a state (an approval,
+   * a publication) and read that state back with
+   * {@link MindooDBAppDocumentHistoryApi.getAtVersion}. Absent on hosts
+   * predating document versions.
+   */
+  version?: MindooDBAppDocumentVersion;
   attachments?: MindooDBAppAttachmentInfo[];
   createdAt?: string;
   updatedAt?: string;
@@ -700,6 +708,88 @@ export interface MindooDBAppDocument {
 /** Opaque persisted id for a document revision in the MindooDB DAG. */
 export type MindooDBAppDocumentRevisionId = string;
 
+/**
+ * Opaque id of one exact document state: everything that had been written to
+ * the document when it was read, and nothing else.
+ *
+ * Unlike a timestamp, a version also pins down edits made in parallel on other
+ * devices. Approve version `v`, and an edit made offline before the approval
+ * that reaches this device afterwards is merged into the live document — but
+ * {@link MindooDBAppDocumentHistoryApi.getAtVersion} for `v` still returns the
+ * state without it, and {@link MindooDBAppDocumentHistoryApi.changesSince}
+ * reports it as `concurrent`.
+ *
+ * Treat it as a string to store and pass back, never to parse: its format
+ * belongs to the host. Two equal strings name the same state; to order two
+ * different versions use {@link MindooDBAppDocumentHistoryApi.compareVersions}.
+ *
+ * Store the version of the state the user actually had on screen (from the
+ * `get`, `update` or live result that rendered it), not one read again when
+ * they press "Approve" — that could be a state they never saw.
+ */
+export type MindooDBAppDocumentVersion = string;
+
+/**
+ * How version `a` relates to version `b` of the same document
+ * ({@link MindooDBAppDocumentHistoryApi.compareVersions}):
+ * - `equal`: the same state.
+ * - `before`: `a` is an earlier state that `b` builds on — everything in `a`
+ *   is in `b`, plus later changes.
+ * - `after`: the reverse; `b` is an earlier state of `a`.
+ * - `concurrent`: each has changes the other lacks (edits in parallel).
+ * - `unknown`: a version this device cannot resolve — its changes have not
+ *   synced here yet, its history was purged, or it belongs to another document.
+ */
+export type MindooDBAppVersionRelation = "equal" | "before" | "after" | "concurrent" | "unknown";
+
+/** One change made after a version; see {@link MindooDBAppVersionChanges}. */
+export interface MindooDBAppVersionChange {
+  /** Same id space as {@link MindooDBAppDocumentHistoryEntry.revisionId}. */
+  revisionId: MindooDBAppDocumentRevisionId;
+  /** When the author made the change, by the author's device clock. */
+  timestamp: number;
+  /**
+   * When a witnessing server accepted the change (epoch ms), signed by that
+   * server; see {@link MindooDBAppRevisionVerification}. Unlike `timestamp` it
+   * cannot be set back on an offline device, so use it for deadlines. Absent
+   * until the change reached a witness.
+   */
+  receivedAt?: number;
+  publicKey: string;
+  publicKeyFingerprint?: string;
+  identityLabel?: string;
+  /**
+   * `false`: written on top of the version (its author had that state).
+   * `true`: written without it — an edit made in parallel that was merged in
+   * afterwards.
+   */
+  concurrent: boolean;
+  /** The change deleted the document. */
+  isDeleted?: boolean;
+  /**
+   * Fields the change touched, list indexes as `[]` (`"title"`,
+   * `"chapters[].text"`). Only with `{ details: true }`.
+   */
+  paths?: string[];
+  /** Set when an AI agent made the change. Only with `{ details: true }`. */
+  agent?: MindooDBAppDocumentHistoryAgent;
+}
+
+/** Result of {@link MindooDBAppDocumentHistoryApi.changesSince}. */
+export interface MindooDBAppVersionChanges {
+  /** The document's current version: `changes` lead from the given version to it. */
+  currentVersion: MindooDBAppDocumentVersion;
+  /** How the given version relates to `currentVersion`. */
+  relation: MindooDBAppVersionRelation;
+  /**
+   * Every change in the current state that the given version lacks, oldest
+   * first. Empty for `equal` and `unknown`.
+   */
+  changes: MindooDBAppVersionChange[];
+  /** More changes than the host returns in one call; the oldest are listed. */
+  truncated?: boolean;
+}
+
 /** One entry in the document history timeline. */
 /** How an AI agent made a revision; see {@link MindooDBAppDocumentHistoryEntry.agent}. */
 export interface MindooDBAppDocumentHistoryAgent {
@@ -717,6 +807,8 @@ export interface MindooDBAppDocumentHistoryEntry {
   revisionId: MindooDBAppDocumentRevisionId;
   timestamp: number;
   heads?: string[];
+  /** The document's state after this revision; see {@link MindooDBAppDocumentVersion}. */
+  version?: MindooDBAppDocumentVersion;
   publicKey: string;
   publicKeyFingerprint?: string;
   identityLabel?: string;
@@ -849,6 +941,8 @@ export interface MindooDBAppHistoricalDocument {
   revisionId?: MindooDBAppDocumentRevisionId;
   timestamp: number;
   heads?: string[];
+  /** The state returned; see {@link MindooDBAppDocumentVersion}. Absent when `missing`. */
+  version?: MindooDBAppDocumentVersion;
   state: "missing" | "deleted" | "exists";
   data: Record<string, unknown> | null;
   attachments?: MindooDBAppAttachmentInfo[];
@@ -5853,6 +5947,42 @@ export interface MindooDBAppDocumentApi {
     docId: string,
     headIds: MindooDBAppDocumentRevisionId[],
   ): Promise<MindooDBAppHistoricalDocument>;
+  /**
+   * Read-only snapshot of exactly the state a {@link MindooDBAppDocumentVersion}
+   * names — with none of the changes made after it or in parallel to it, even
+   * ones that reached this device later. A version this device cannot resolve
+   * reports a `missing` snapshot. Requires the `history` capability.
+   */
+  getAtVersion(
+    docId: string,
+    version: MindooDBAppDocumentVersion,
+  ): Promise<MindooDBAppHistoricalDocument>;
+  /**
+   * How version `a` relates to version `b`; `b` defaults to the document's
+   * current version. Against the current version, an approval of `a` still
+   * holds when the result is `equal`; `before` means the document changed
+   * since — on top of `a` or in parallel to it, which
+   * {@link changesSince} tells apart. See {@link MindooDBAppVersionRelation}.
+   * Requires the `history` capability.
+   */
+  compareVersions(
+    docId: string,
+    a: MindooDBAppDocumentVersion,
+    b?: MindooDBAppDocumentVersion,
+  ): Promise<MindooDBAppVersionRelation>;
+  /**
+   * The changes in the current document that `version` lacks: who made them,
+   * when (author clock and witness time), and whether they were made on top
+   * of `version` or in parallel to it. Pass `{ details: true }` for the fields
+   * each change touched and its AI-agent mark — that decrypts every change,
+   * so ask for it when showing them, not for a yes/no check. Requires the
+   * `history` capability.
+   */
+  changesSince(
+    docId: string,
+    version: MindooDBAppDocumentVersion,
+    options?: { details?: boolean },
+  ): Promise<MindooDBAppVersionChanges>;
   /**
    * The signatures and witness receipts behind a document's revisions —
    * everything {@link listHistory} leaves out because a timeline UI does not

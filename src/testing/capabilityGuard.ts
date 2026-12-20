@@ -42,6 +42,9 @@ const DOCUMENT_REQUIREMENTS: Record<string, Requirement> = {
   getAtHeads: ["history"],
   getAtRevision: ["history"],
   getAtTimestamp: ["history"],
+  getAtVersion: ["history"],
+  compareVersions: ["history"],
+  changesSince: ["history"],
   listVerification: ["history"],
 };
 
