@@ -5112,8 +5112,8 @@ export interface MindooDBAppFulltextSetup {
   /** Per-field cap (approximate bytes) for extracted text. */
   maxFieldBytes?: number;
   /**
-   * Hosts that keep the index in memory (Haven in a web browser; the desktop
-   * and native apps use SQLite) do not index a database with more documents
+   * Hosts that keep the index in memory (Haven in a browser without OPFS;
+   * elsewhere it uses SQLite) do not index a database with more documents
    * than this; a `text` clause then fails with `fulltext-not-enabled`.
    * Default: `0` (no limit). Ignored by hosts older than MindooDB 0.5.1.
    */
