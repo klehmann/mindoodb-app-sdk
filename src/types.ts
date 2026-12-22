@@ -5087,9 +5087,17 @@ export interface MindooDBAppFulltextSetup {
   /**
    * Dot-separated document field paths to index. Empty/omitted = auto
    * mode: every non-underscore top-level field with non-empty extracted
-   * plain text.
+   * plain text. An entry may name alternatives: `"htmlBody|textBody"`
+   * indexes the first of them that has text; hosts older than MindooDB
+   * 0.5.1 index nothing for such an entry.
    */
   include?: string[];
+  /**
+   * Field paths that hold HTML: indexed without tags, scripts, styles and
+   * elements hidden by their own `hidden` attribute or inline style. Does
+   * not select fields. Dropped by hosts older than MindooDB 0.5.1.
+   */
+  html?: string[];
   /**
    * Extract and index attachment text through the host's registered
    * extractors (Haven ships PDF/Office/plain-text extractors), indexed
@@ -5103,6 +5111,13 @@ export interface MindooDBAppFulltextSetup {
   language?: string;
   /** Per-field cap (approximate bytes) for extracted text. */
   maxFieldBytes?: number;
+  /**
+   * Hosts that keep the index in memory (Haven in a web browser; the desktop
+   * and native apps use SQLite) do not index a database with more documents
+   * than this; a `text` clause then fails with `fulltext-not-enabled`.
+   * Default: `0` (no limit). Ignored by hosts older than MindooDB 0.5.1.
+   */
+  maxMemoryDocuments?: number;
 }
 
 /**
