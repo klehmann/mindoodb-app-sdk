@@ -202,6 +202,7 @@ import type {
   MindooDBAppFamilyDatabase,
 } from "../types";
 import { MINDOODB_APP_VALUE_TAG } from "../values";
+import { evaluateGeoClause } from "../geo";
 import { decodeMindooDBVector } from "../vectors";
 import { mindoodbAppFamilyBindingId, MINDOODB_APP_FAMILY_MEMBER_ID_PATTERN } from "../appDefinition";
 import { createMemoryAttachments as createFamilyMemberAttachments, isMemoryAttachments } from "./memoryAttachments";
@@ -2141,14 +2142,18 @@ function keepNearest<T extends { nearness?: number }>(found: T[], near: MindooDB
   return [...found].sort((left, right) => (right.nearness ?? 0) - (left.nearness ?? 0)).slice(0, limit);
 }
 
-/** Without `sortBy`: the nearest first, else the best text match first (host parity). */
-function mockSortKeys(query: Pick<MindooDBAppDocumentQuery, "sortBy" | "near" | "text"> | undefined): MindooDBAppQuerySortKey[] {
+/** Without `sortBy`: the nearest vector, the nearest place or the best text match first (host parity). */
+function mockSortKeys(query: Pick<MindooDBAppDocumentQuery, "sortBy" | "near" | "geo" | "text"> | undefined): MindooDBAppQuerySortKey[] {
   const keys = query?.sortBy ?? [];
   if (!query?.near && keys.some((key) => key.special === "nearness")) {
     throw new Error("Sorting by nearness needs a near clause.");
   }
+  if (!query?.geo?.around && keys.some((key) => key.special === "distance")) {
+    throw new Error("Sorting by distance needs a geo clause with a point (around).");
+  }
   if (keys.length > 0) return keys;
   if (query?.near) return [{ special: "nearness", direction: "descending" }];
+  if (query?.geo?.around) return [{ special: "distance", direction: "ascending" }];
   return query?.text ? [{ special: "textScore", direction: "descending" }] : [];
 }
 
@@ -2196,6 +2201,7 @@ function runMockDocumentQuery(
     sortValues: unknown[];
     textScore?: number;
     nearness?: number;
+    distance?: number;
     related?: Record<string, MindooDBAppQueryRelatedFigures>;
   }> = [];
   for (const document of storedDocuments.values()) {
@@ -2214,6 +2220,10 @@ function runMockDocumentQuery(
     }
     const nearness = query?.near ? computeMockNearness(document, query.near) : undefined;
     if (query?.near && nearness === undefined) {
+      continue;
+    }
+    const place = query?.geo ? evaluateGeoClause(query.geo, (field) => getFieldValue(document.data, field)) : {};
+    if (!place) {
       continue;
     }
     const context = {
@@ -2244,11 +2254,14 @@ function runMockDocumentQuery(
       if (key.special === "nearness") {
         return nearness ?? 0;
       }
+      if (key.special === "distance") {
+        return place.distance ?? 0;
+      }
       return key.expression
         ? evaluateExpression(key.expression, context)
         : getFieldValue(document.data, key.field ?? "");
     });
-    matches.push({ document, sortValues, textScore, nearness, ...(figures ? { related: figures } : {}) });
+    matches.push({ document, sortValues, textScore, nearness, ...place, ...(figures ? { related: figures } : {}) });
   }
   matches = keepNearest(matches, query?.near);
 
@@ -2289,7 +2302,7 @@ function runMockDocumentQuery(
   if (sortValuesOut) {
     for (const match of page) sortValuesOut.set(match.document.id, match.sortValues);
   }
-  const rows: MindooDBAppQueryRow[] = page.map(({ document, textScore, nearness, related: figures }) => ({
+  const rows: MindooDBAppQueryRow[] = page.map(({ document, textScore, nearness, distance, related: figures }) => ({
     docId: document.id,
     fields: projectMockFields(
       mockSummaryDocument(document.data, summarySetup),
@@ -2298,6 +2311,7 @@ function runMockDocumentQuery(
     lastModified: mockLastModified(document),
     ...(textScore === undefined ? {} : { textScore }),
     ...(nearness === undefined ? {} : { nearness }),
+    ...(distance === undefined ? {} : { distance }),
     ...(figures === undefined ? {} : { related: figures }),
   }));
 
@@ -2789,6 +2803,9 @@ function validateMockInclude(
       throw new Error(
         `Include "${label}" sorts by textScore, but includes have no text clause to score against.`,
       );
+    }
+    if (sortKey.special === "distance") {
+      throw new Error(`Include "${label}" sorts by distance, but includes have no geo clause.`);
     }
     if (sortKey.special === "nearness") {
       throw new Error(
