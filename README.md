@@ -2817,6 +2817,33 @@ for (const row of result.rows) {
 - Full-text indexing is **opt-in per database** (`fulltextSetup` in the `dbsetup` document). A `text` clause against a database without it is rejected with a `fulltext-not-enabled` bridge error — catch it and hide/disable the search UI.
 - `liveQuery` supports `text` clauses unchanged; the host rounds scores in its result fingerprint so minor relevance drift does not spam your callback.
 
+**Search by meaning** — a model turns a text or a picture into a list of numbers (an embedding), and similar content into similar numbers. Store that list as a document field; a `near` clause finds the documents nearest to a given one. The app brings the model, MindooDB stores (encrypted and synced like any field) and compares on the device:
+
+```ts
+import { encodeMindooDBVector } from "mindoodb-app-sdk";
+
+// Once per database. setFulltextSetup() replaces the setup, so keep what is there.
+const setup = await db.getFulltextSetup();
+await db.setFulltextSetup({ ...setup, vectors: ["meaning"] });
+
+await db.documents.update(id, {
+  set: { text, meaning: encodeMindooDBVector(await model.embed(text)) },
+});
+
+const result = await db.documents.query({
+  near: { field: "meaning", vector: await model.embed("holidays by the sea"), limit: 10 },
+  filter: 'v.eq(v.field("type"), "article")',
+});
+// result.rows[0].nearness: 1 for the same direction, 0 for nothing in common
+```
+
+- `filter`, `text`, `idPrefix` and `related` decide first which documents are allowed; the nearest are looked for among those. `near.limit` (default 100) is how many are found, the query's own `limit`, `offset` and `after` page through them.
+- Without `sortBy` the nearest come first; `{ special: "nearness", direction: "descending" }` combines with other sort keys. There is always a nearest document, so leave out rows below a `nearness` that suits your model.
+- Works in `query()`, `liveQuery()` and `queryAcross()`, not in views and `aggregate()`.
+- A field that is not in `vectors` is rejected with `fulltext-not-enabled`. `enabled` is about words and is not needed for vectors.
+- Hosts older than this clause ignore it and return ordinary rows. Rows without `nearness` mean: not supported here.
+- Write the vector in the same change as the text, use one model per field, prefer 256 to 512 numbers, and give the sections of a long text a small document each. An embedding service sees the plain text, a model on the device does not. More in MindooDB's [Best Practices, 4.8](https://github.com/klehmann/MindooDB/blob/main/docs/best-practices.md#48-find-by-meaning-with-vectors) and [Vector Search](https://github.com/klehmann/MindooDB/blob/main/docs/vector-search.md).
+
 **Enabling full-text indexing** — apps turn indexing on themselves through the database handle. The configuration is stored in the synced `dbsetup` document, so it applies on every replica (each device builds its own local, encrypted index):
 
 ```ts
