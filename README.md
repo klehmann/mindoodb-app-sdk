@@ -2844,6 +2844,30 @@ const result = await db.documents.query({
 - Hosts older than this clause ignore it and return ordinary rows. Rows without `nearness` mean: not supported here.
 - Write the vector in the same change as the text, use one model per field, prefer 256 to 512 numbers, and give the sections of a long text a small document each. An embedding service sees the plain text, a model on the device does not. More in MindooDB's [Best Practices, 4.8](https://github.com/klehmann/MindooDB/blob/main/docs/best-practices.md#48-find-by-meaning-with-vectors) and [Vector Search](https://github.com/klehmann/MindooDB/blob/main/docs/vector-search.md).
 
+**Search by place** — a `geo` clause finds documents in a circle, on a part of the map, or both. A document has its place as two numbers in degrees, by default in the fields `lat` and `lng`:
+
+```ts
+const nearby = await db.documents.query({
+  geo: { around: { lat: 52.52, lng: 13.405, radius: 5000 } }, // meters
+  filter: 'v.eq(v.field("type"), "site")',
+  limit: 50,
+});
+// nearby.rows[0].distance: meters, the nearest first
+
+const onMap = await db.documents.query({
+  geo: { within: { south: 52.4, west: 13.2, north: 52.6, east: 13.6 } },
+  limit: 500,
+});
+```
+
+- Without a `radius` every document with a place is allowed: with a `limit` these are the nearest, wherever they are. `{ special: "distance" }` combines with other sort keys.
+- It combines with `filter`, `text`, `near`, `idPrefix` and `related`, and works in `query()`, `liveQuery()` and `queryAcross()`, not in views and `aggregate()`.
+- Coordinates in an object are named with `fields: { lat: "place.lat", lng: "place.lng" }` and have to be in the `include` of the database's summary setup.
+- A box may cross the 180th meridian (`west: 170, east: -170`, or `east: 190`). Documents without valid coordinates, also with text instead of numbers, are not found.
+- Hosts older than this clause ignore it and return ordinary rows. With `around`, rows without `distance` mean: not supported here.
+- `distanceBetween(a, b)` computes the same distance in the app, for example for a marker that moves.
+- More in MindooDB's [Best Practices, 4.9](https://github.com/klehmann/MindooDB/blob/main/docs/best-practices.md#49-find-by-place) and [Geo Search](https://github.com/klehmann/MindooDB/blob/main/docs/geo-search.md).
+
 **Enabling full-text indexing** — apps turn indexing on themselves through the database handle. The configuration is stored in the synced `dbsetup` document, so it applies on every replica (each device builds its own local, encrypted index):
 
 ```ts

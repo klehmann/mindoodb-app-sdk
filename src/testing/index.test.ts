@@ -19,6 +19,7 @@ import type {
   MindooDBAppDocumentQuery,
 } from "../types";
 import { MindooDBAppValue } from "../values";
+import { distanceBetween } from "../geo";
 import { decodeMindooDBVector, encodeMindooDBVector } from "../vectors";
 
 describe("mindoodb-app-sdk/testing", () => {
@@ -1713,6 +1714,49 @@ describe("mindoodb-app-sdk/testing", () => {
     await expect(main.documents.query({ near: { field: "meaning", vector: [] } })).rejects.toThrow("numbers");
     await expect(main.documents.query({ sortBy: [{ special: "nearness" }] })).rejects.toThrow("near clause");
     expect([...decodeMindooDBVector(encodeMindooDBVector([1.5, -2]))]).toEqual([1.5, -2]);
+  });
+
+  it("finds places through the geo clause, in a circle or on a part of the map", async () => {
+    const capabilities: MindooDBAppCapability[] = ["read", "create", "update"];
+    const mock = createMockMindooDBAppBridge({
+      databases: [{ info: { id: "main", title: "Main", capabilities } }, { info: { id: "more", title: "More", capabilities } }],
+    });
+    const session = await mock.bridge.connect();
+    const main = await session.openDatabase("main");
+    const add = async (set: Record<string, unknown>, db = main) => (await db.documents.create({ set })).id;
+    const gate = await add({ type: "site", body: "gate", lat: 52.5163, lng: 13.3777 });
+    const tower = await add({ type: "site", body: "tower", lat: 52.5208, lng: 13.4094 });
+    const lagoon = await add({ type: "reef", body: "lagoon", lat: -17.8, lng: 179.9 });
+    for (const none of [{}, { lat: "52", lng: "13" }, { lat: 91, lng: 0 }, { lat: 0, lng: 181 }]) await add({ type: "site", ...none });
+    const around = { lat: 52.52, lng: 13.405 };
+    const ids = async (query: MindooDBAppDocumentQuery) => (await main.documents.query(query)).rows.map((row) => row.docId);
+
+    const near = await main.documents.query({ geo: { around: { ...around, radius: 1000 } } });
+    expect(near.rows.map((row) => row.docId)).toEqual([tower]);
+    expect(near.rows[0].distance).toBeCloseTo(distanceBetween(around, { lat: 52.5208, lng: 13.4094 }), 6);
+    expect(near.rows[0].distance).toBeCloseTo(311, -1);
+    expect(await ids({ geo: { around } })).toEqual([tower, gate, lagoon]);
+    expect(await ids({ geo: { around }, text: { query: "gate" } })).toEqual([gate]);
+    expect(await ids({ geo: { around }, filter: 'v.eq(v.field("type"), "site")', sortBy: [{ special: "distance", direction: "descending" }] })).toEqual([gate, tower]);
+    const first = await main.documents.query({ geo: { around }, limit: 1 });
+    expect(await ids({ geo: { around }, after: first.nextCursor })).toEqual([gate, lagoon]);
+    // Across the 180th meridian, written in two ways; rows have no distance.
+    for (const east of [-170, 190]) {
+      const box = await main.documents.query({ geo: { within: { south: -20, west: 170, north: 0, east } } });
+      expect(box.rows.map((row) => [row.docId, row.distance])).toEqual([[lagoon, undefined]]);
+    }
+    const nested = await add({ type: "site", place: { y: 52.52, x: 13.405 } });
+    expect(await ids({ geo: { fields: { lat: "place.y", lng: "place.x" }, around } })).toEqual([nested]);
+
+    const closest = await add({ type: "site", ...around }, await session.openDatabase("more"));
+    const across = await session.queryAcross([{ databaseId: "main" }, { databaseId: "more" }], { geo: { around }, limit: 2 });
+    expect(across.rows.map((row) => row.docId)).toEqual([closest, tower]);
+    expect(across.rows[0].distance).toBe(0);
+
+    for (const geo of [{}, { around: { lat: 91, lng: 0 } }, { around: { ...around, radius: -1 } }, { within: { south: 1, west: 0, north: 0, east: 1 } }]) {
+      await expect(main.documents.query({ geo })).rejects.toThrow("geo clause");
+    }
+    await expect(main.documents.query({ sortBy: [{ special: "distance" }] })).rejects.toThrow("geo clause");
   });
 
   it("runs the live query lifecycle in the mock bridge: initial result, coalesced updates, dispose", async () => {
