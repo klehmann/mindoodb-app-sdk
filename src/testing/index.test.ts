@@ -15,8 +15,11 @@ import type {
   MindooDBAppQueryRow,
   MindooDBAppResolvedViewDefinition,
   MindooDBAppViewNavigator,
+  MindooDBAppCapability,
+  MindooDBAppDocumentQuery,
 } from "../types";
 import { MindooDBAppValue } from "../values";
+import { decodeMindooDBVector, encodeMindooDBVector } from "../vectors";
 
 describe("mindoodb-app-sdk/testing", () => {
   afterEach(() => {
@@ -1671,6 +1674,45 @@ describe("mindoodb-app-sdk/testing", () => {
       text: { query: "sol", prefix: false },
     });
     expect(exact.total).toBe(0);
+  });
+
+  it("finds the nearest vectors through the near clause, among what the rest of the query allows", async () => {
+    const capabilities: MindooDBAppCapability[] = ["read", "create", "update"];
+    const mock = createMockMindooDBAppBridge({
+      databases: [{ info: { id: "main", title: "Main", capabilities } }, { info: { id: "more", title: "More", capabilities } }],
+    });
+    const session = await mock.bridge.connect();
+    const main = await session.openDatabase("main");
+    const more = await session.openDatabase("more");
+    const add = async (db: typeof main, type: string, meaning: unknown) =>
+      (await db.documents.create({ set: { type, body: `a ${type}`, meaning } })).id;
+    const north = await add(main, "note", encodeMindooDBVector([0, 1]));
+    const northEast = await add(main, "task", [2, 2]);
+    const east = await add(main, "note", encodeMindooDBVector([1, 0]));
+    for (const none of [undefined, [0, 0], [1, 2, 3], new Uint8Array(3)]) await add(main, "note", none);
+    const near = { field: "meaning", vector: Float32Array.from([0.1, 1]) };
+
+    const all = await main.documents.query({ near });
+    expect(all.rows.map((row) => row.docId)).toEqual([north, northEast, east]);
+    expect(all.rows[0].nearness).toBeCloseTo(0.995, 3);
+    const ids = async (query: MindooDBAppDocumentQuery) => (await main.documents.query(query)).rows.map((row) => row.docId);
+    expect(await ids({ near: { ...near, limit: 2 } })).toEqual([north, northEast]);
+    // The limit counts documents that pass the filter.
+    expect(await ids({ near: { ...near, limit: 2 }, filter: 'v.eq(v.field("type"), "note")' })).toEqual([north, east]);
+    expect(await ids({ near, text: { query: "task" } })).toEqual([northEast]);
+    expect(await ids({ near, sortBy: [{ special: "nearness" }] })).toEqual([east, northEast, north]);
+    const first = await main.documents.query({ near, limit: 2 });
+    expect([first.total, first.rows.length]).toEqual([3, 2]);
+    expect(await ids({ near, limit: 2, after: first.nextCursor })).toEqual([east]);
+
+    const best = await add(more, "note", [0.1, 1]);
+    const across = await session.queryAcross([{ databaseId: "main" }, { databaseId: "more" }], { near: { ...near, limit: 2 } });
+    expect(across.rows.map((row) => row.docId)).toEqual([best, north]);
+    expect(across.total).toBe(2);
+
+    await expect(main.documents.query({ near: { field: "meaning", vector: [] } })).rejects.toThrow("numbers");
+    await expect(main.documents.query({ sortBy: [{ special: "nearness" }] })).rejects.toThrow("near clause");
+    expect([...decodeMindooDBVector(encodeMindooDBVector([1.5, -2]))]).toEqual([1.5, -2]);
   });
 
   it("runs the live query lifecycle in the mock bridge: initial result, coalesced updates, dispose", async () => {

@@ -1,5 +1,6 @@
 export * from "./types";
 export * from "./values";
+export * from "./vectors";
 export {
   MINDOODB_CUSTOM_DOCUMENT_ID_PATTERN,
   MINDOODB_DOCUMENT_ID_PREFIX_PATTERN,

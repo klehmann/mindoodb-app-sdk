@@ -202,6 +202,7 @@ import type {
   MindooDBAppFamilyDatabase,
 } from "../types";
 import { MINDOODB_APP_VALUE_TAG } from "../values";
+import { decodeMindooDBVector } from "../vectors";
 import { mindoodbAppFamilyBindingId, MINDOODB_APP_FAMILY_MEMBER_ID_PATTERN } from "../appDefinition";
 import { createMemoryAttachments as createFamilyMemberAttachments, isMemoryAttachments } from "./memoryAttachments";
 import { toPrintPayload, toShareFilePayloads, type MindooDBAppShareFilePayload } from "../client/files";
@@ -2103,6 +2104,54 @@ function computeMockTextScore(
   return matches ? score : undefined;
 }
 
+/** The numbers of a stored vector (bytes or a list), or null when it is none (host parity). */
+function mockVector(value: unknown): ArrayLike<number> | null {
+  const vector =
+    value instanceof Uint8Array ? (value.byteLength % 4 === 0 ? decodeMindooDBVector(value) : []) : Array.isArray(value) ? value : [];
+  const valid = vector.length > 0 && vector.length <= 8192 && Array.from(vector).every((x) => typeof x === "number" && Number.isFinite(x));
+  return valid && Array.from(vector).some((x) => x !== 0) ? vector : null;
+}
+
+/** Cosine similarity of a document's vector, or undefined when it cannot be found by this clause. */
+function computeMockNearness(
+  document: MockStoredDocument,
+  clause: NonNullable<MindooDBAppDocumentQuery["near"]>,
+): number | undefined {
+  const wanted = mockVector(Array.from(clause.vector));
+  if (!wanted) {
+    throw new Error("The vector of a near clause must hold 1 to 8192 numbers, not all of them zero.");
+  }
+  const stored = mockVector(getFieldValue(document.data, clause.field));
+  if (!stored || stored.length !== wanted.length) {
+    return undefined;
+  }
+  let [both, left, right] = [0, 0, 0];
+  for (let i = 0; i < wanted.length; i++) {
+    both += wanted[i] * stored[i];
+    left += wanted[i] * wanted[i];
+    right += stored[i] * stored[i];
+  }
+  return both / Math.sqrt(left * right);
+}
+
+/** The nearest documents of a near clause (default 100, like the host). */
+function keepNearest<T extends { nearness?: number }>(found: T[], near: MindooDBAppDocumentQuery["near"]): T[] {
+  if (!near) return found;
+  const limit = Math.max(0, Math.trunc(near.limit ?? 100));
+  return [...found].sort((left, right) => (right.nearness ?? 0) - (left.nearness ?? 0)).slice(0, limit);
+}
+
+/** Without `sortBy`: the nearest first, else the best text match first (host parity). */
+function mockSortKeys(query: Pick<MindooDBAppDocumentQuery, "sortBy" | "near" | "text"> | undefined): MindooDBAppQuerySortKey[] {
+  const keys = query?.sortBy ?? [];
+  if (!query?.near && keys.some((key) => key.special === "nearness")) {
+    throw new Error("Sorting by nearness needs a near clause.");
+  }
+  if (keys.length > 0) return keys;
+  if (query?.near) return [{ special: "nearness", direction: "descending" }];
+  return query?.text ? [{ special: "textScore", direction: "descending" }] : [];
+}
+
 /**
  * Evaluates a summary-style document query against the mock document store.
  * Filters use the real expression evaluator (formula strings are parsed the
@@ -2135,24 +2184,18 @@ function runMockDocumentQuery(
     }
   }
 
-  // A text clause without an explicit sortBy defaults to relevance
-  // ranking (best score first), mirroring the host behavior.
-  const sortBy: MindooDBAppQuerySortKey[] =
-    query?.sortBy && query.sortBy.length > 0
-      ? query.sortBy
-      : query?.text
-        ? [{ special: "textScore", direction: "descending" }]
-        : [];
+  const sortBy = mockSortKeys(query);
 
   // Figures about related documents, before rows are filtered and paged (host parity).
   const related = query?.related
     ? prepareMockRelated(query.related, query.sortBy ?? [], databaseId, storedDocuments, resolveDatabase)
     : null;
 
-  const matches: Array<{
+  let matches: Array<{
     document: MockStoredDocument;
     sortValues: unknown[];
     textScore?: number;
+    nearness?: number;
     related?: Record<string, MindooDBAppQueryRelatedFigures>;
   }> = [];
   for (const document of storedDocuments.values()) {
@@ -2168,6 +2211,10 @@ function runMockDocumentQuery(
       if (textScore === undefined) {
         continue;
       }
+    }
+    const nearness = query?.near ? computeMockNearness(document, query.near) : undefined;
+    if (query?.near && nearness === undefined) {
+      continue;
     }
     const context = {
       doc: document.data,
@@ -2194,12 +2241,16 @@ function runMockDocumentQuery(
       if (key.special === "textScore") {
         return textScore ?? 0;
       }
+      if (key.special === "nearness") {
+        return nearness ?? 0;
+      }
       return key.expression
         ? evaluateExpression(key.expression, context)
         : getFieldValue(document.data, key.field ?? "");
     });
-    matches.push({ document, sortValues, textScore, ...(figures ? { related: figures } : {}) });
+    matches.push({ document, sortValues, textScore, nearness, ...(figures ? { related: figures } : {}) });
   }
+  matches = keepNearest(matches, query?.near);
 
   const compareMatches = (
     left: { sortValues: unknown[]; id: string },
@@ -2238,7 +2289,7 @@ function runMockDocumentQuery(
   if (sortValuesOut) {
     for (const match of page) sortValuesOut.set(match.document.id, match.sortValues);
   }
-  const rows: MindooDBAppQueryRow[] = page.map(({ document, textScore, related: figures }) => ({
+  const rows: MindooDBAppQueryRow[] = page.map(({ document, textScore, nearness, related: figures }) => ({
     docId: document.id,
     fields: projectMockFields(
       mockSummaryDocument(document.data, summarySetup),
@@ -2246,6 +2297,7 @@ function runMockDocumentQuery(
     ),
     lastModified: mockLastModified(document),
     ...(textScore === undefined ? {} : { textScore }),
+    ...(nearness === undefined ? {} : { nearness }),
     ...(figures === undefined ? {} : { related: figures }),
   }));
 
@@ -2736,6 +2788,11 @@ function validateMockInclude(
     if (sortKey.special === "textScore") {
       throw new Error(
         `Include "${label}" sorts by textScore, but includes have no text clause to score against.`,
+      );
+    }
+    if (sortKey.special === "nearness") {
+      throw new Error(
+        `Include "${label}" sorts by nearness, but includes have no near clause to compare with.`,
       );
     }
   }
@@ -5701,14 +5758,9 @@ function createMockSessionState(
       if ((query as MindooDBAppDocumentQuery | undefined)?.related) {
         throw new Error("Queries across databases do not support related entries: query a source with documents.query() for those.");
       }
-      const sortBy: MindooDBAppQuerySortKey[] =
-        query?.sortBy && query.sortBy.length > 0
-          ? query.sortBy
-          : query?.text
-            ? [{ special: "textScore", direction: "descending" }]
-            : [];
+      const sortBy = mockSortKeys(query);
       const origins = new Set<string>();
-      const merged: Array<{ row: MindooDBAppQueryRow; sortValues: unknown[]; origin: string }> = [];
+      let merged: Array<{ row: MindooDBAppQueryRow; nearness?: number; sortValues: unknown[]; origin: string }> = [];
       for (const source of sources) {
         const origin = source.origin ?? source.databaseId;
         if (origins.has(origin)) throw new Error(`Duplicate source origin "${origin}".`);
@@ -5731,8 +5783,9 @@ function createMockSessionState(
           null,
           sortValues,
         );
-        for (const row of result.rows) merged.push({ row, sortValues: sortValues.get(row.docId) ?? [], origin });
+        for (const row of result.rows) merged.push({ row, nearness: row.nearness, sortValues: sortValues.get(row.docId) ?? [], origin });
       }
+      merged = keepNearest(merged, query?.near);
       const compare = (
         a: { sortValues: unknown[]; id: string; origin: string },
         b: { sortValues: unknown[]; id: string; origin: string },

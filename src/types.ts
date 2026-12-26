@@ -5029,8 +5029,10 @@ export interface MindooDBAppQuerySortKey {
    * clause (only meaningful together with one). For "best match first"
    * use `direction: "descending"` — which is also the implicit default
    * ordering when a `text` clause is present and no `sortBy` was given.
+   *
+   * `"nearness"`: the same for the query's `near` clause.
    */
-  special?: "textScore";
+  special?: "textScore" | "nearness";
   /**
    * Sort by a figure of a {@link MindooDBAppDocumentQuery.related} entry
    * (named here): its {@link total} or, without one, its document count.
@@ -5075,6 +5077,23 @@ export interface MindooDBAppQueryTextClause {
 }
 
 /**
+ * Vector clause of a {@link MindooDBAppDocumentQuery}: finds the documents
+ * whose vectors (embeddings the app stored with
+ * {@link encodeMindooDBVector}) are nearest to a given one, among those that
+ * the rest of the query allows. The field must be listed in
+ * {@link MindooDBAppFulltextSetup.vectors}, otherwise the query is rejected
+ * with a `fulltext-not-enabled` error.
+ */
+export interface MindooDBAppQueryNearClause {
+  /** Document field path that holds the vectors. */
+  field: string;
+  /** What to look for: 1 to 8192 numbers from the same model as the stored ones. */
+  vector: number[] | Float32Array;
+  /** How many documents are found at most (default 100). */
+  limit?: number;
+}
+
+/**
  * Full-text index configuration of a database, stored in the synced
  * `dbsetup` document (`fulltextSetup` field) — the app-SDK mirror of
  * MindooDB's `FulltextConfig`. Read/write it via
@@ -5098,6 +5117,12 @@ export interface MindooDBAppFulltextSetup {
    * not select fields. Dropped by hosts older than MindooDB 0.5.1.
    */
   html?: string[];
+  /**
+   * Field paths that hold a vector each (written with
+   * {@link encodeMindooDBVector}), for the `near` clause of a query. Does not
+   * need `enabled`, which is about words. Dropped by older hosts.
+   */
+  vectors?: string[];
   /**
    * Extract and index attachment text through the host's registered
    * extractors (Haven ships PDF/Office/plain-text extractors), indexed
@@ -5371,6 +5396,16 @@ export interface MindooDBAppDocumentQuery {
    */
   text?: MindooDBAppQueryTextClause;
   /**
+   * Vector clause: only the documents nearest to a given vector, of those
+   * that everything else in the query allows. Adds a
+   * {@link MindooDBAppQueryRow.nearness} per row; without an explicit
+   * `sortBy` the nearest come first. {@link limit}, {@link offset} and
+   * {@link after} page through the documents that were found.
+   *
+   * Older hosts ignore the clause and return rows without `nearness`.
+   */
+  near?: MindooDBAppQueryNearClause;
+  /**
    * Restrict the query to documents whose id matches this prefix or one of
    * these prefixes. Matching is boundary-aware: `"m_r3"` matches `m_r3` and
    * `m_r3_…`, but not `m_r30_…`, and a prefix must end at a `_` segment
@@ -5503,6 +5538,12 @@ export interface MindooDBAppQueryRow<
    * Only present when the query had a `text` clause.
    */
   textScore?: number;
+  /**
+   * How near the document is to the vector of the query's `near` clause: 1
+   * for the same direction, 0 for nothing in common, down to -1. Only present
+   * when the query had a `near` clause.
+   */
+  nearness?: number;
   /**
    * The source of the row in {@link MindooDBAppSession.queryAcross} (its
    * `origin`). Absent in single-database queries.
