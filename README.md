@@ -897,6 +897,33 @@ Register the handler once, early; a run that started the app waits until then. `
 
 One exception, for mail apps: an action with `"links": ["mailto"]` also opens mailto links while Haven is the device's mail app (Android: "Send e-mail" from other apps; iOS: the default mail app). Haven runs it in the mail app opened last, with `source: "link"` and the whole link as `text` (`mailto:ada@example.com?subject=…&body=…`, RFC 6068). Any app or web page can send such a link, so the action should only prepare something, such as a new message the user still sends. In tests, `createMockMindooDBAppSession().emitActionInvoked("new-task", "Milk")` plays Haven's part.
 
+### Changes the user takes back
+
+When an AI agent changes documents through your app's tools, Haven collects the changes in a draft, and the open window of the app switches to that draft: queries, views and live queries show the agent's work, and what the user edits in the window goes into the draft too. The user looks through the draft and keeps or discards the changes, one document at a time or all at once. Your app keeps running through all of this, and its open views and live queries follow by themselves.
+
+An editor that holds a document in memory has one thing to do. When the user discards changes, `onDocumentsReverted` names the documents:
+
+```ts
+session.onDocumentsReverted(({ databaseId, documents }) => {
+  if (databaseId !== "main") return;
+  for (const { docId, outcome } of documents) {
+    const editor = openEditors.get(docId);
+    if (!editor) continue;
+    if (outcome === "removed") {
+      editor.close({ save: false }); // the document was new and is gone
+    } else {
+      void editor.loadAnew(); // replace the content, do not merge
+    }
+  }
+});
+```
+
+- **Register the listener right after connecting.** Haven reloads the frame of an app without a listener after a discard, which costs the user their place in the app. Before the discard such an app gets `onBeforeClose`.
+- **Do not write anything from before the event**: pending saves, heads and Automerge replicas belong to the old state and would bring back what the user discarded. If the user has unsaved input, offer to keep it as a new document or a copy.
+- **`restored` also covers a document that had been deleted**: it exists again.
+- Keeping the changes needs nothing from your app and fires no event.
+- Older hosts never fire it. In tests, `emitDocumentsReverted(event)` of the mock and test hosts does.
+
 ### Background tasks (work while the app is closed)
 
 An app can ask Haven to start it now and then without a window, to do one kind of work nobody watches. The first kind is `"calendar"`: Mindoo Mail fetches the appointments of its external accounts, so the free/busy times and shared calendars Haven publishes stay current while the app is closed. Declare it in `haven-app.json`:
@@ -3781,6 +3808,7 @@ Connect options: `launchId?`, `targetOrigin?`, `connectTimeoutMs?`.
 | `setEdgeToEdge(enabled)`              | `Promise<boolean>`                   |
 | `onLocaleChange(listener)`            | `() => void` (unsubscribe)           |
 | `onBeforeClose(listener)`             | `() => void` (unsubscribe)           |
+| `onDocumentsReverted(listener)`       | `() => void` (unsubscribe), see [Changes the user takes back](#changes-the-user-takes-back) |
 | `disconnect()`                        | `Promise<void>`                      |
 
 ### MindooDBAppStorageApi

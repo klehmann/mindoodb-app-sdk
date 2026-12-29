@@ -150,7 +150,9 @@ import type {
   MindooDBAppMenuItem,
   MindooDBAppNotifyInput,
   MindooDBAppBridgeHostFocusChangedMessage,
+  MindooDBAppBridgeDocumentsRevertedMessage,
   MindooDBAppBridgeFloatingChangedMessage,
+  MindooDBAppDocumentsRevertedEvent,
   MindooDBAppFloatingInput,
   MindooDBAppProposeAppInput,
   MindooDBAppProposeAppResult,
@@ -5047,6 +5049,7 @@ type MockSessionState = {
   isEdgeToEdge: () => boolean;
   getFloatingRequest: () => MindooDBAppFloatingInput | null;
   setFloatingShown: (floating: boolean) => void;
+  emitDocumentsReverted: (event: MindooDBAppDocumentsRevertedEvent) => void;
   emitUiPreferencesChange: (uiPreferences: MindooDBAppUiPreferences) => void;
   emitLocaleChange: (locale: string) => void;
   emitBeforeClose: () => Promise<void>;
@@ -5189,6 +5192,7 @@ function createMockSessionState(
   let edgeToEdge = false;
   let floatingRequest: MindooDBAppFloatingInput | null = null;
   const floatingListeners = new Set<(floating: boolean) => void>();
+  const revertedListeners = new Set<(event: MindooDBAppDocumentsRevertedEvent) => void>();
   const viewportListeners = new Set<(viewport: MindooDBAppViewport) => void>();
   const uiPreferencesListeners = new Set<
     (uiPreferences: MindooDBAppUiPreferences) => void
@@ -6160,6 +6164,12 @@ function createMockSessionState(
         floatingListeners.delete(listener);
       };
     },
+    onDocumentsReverted(listener) {
+      revertedListeners.add(listener);
+      return () => {
+        revertedListeners.delete(listener);
+      };
+    },
     onHostFocusChange(listener) {
       hostFocusListeners.add(listener);
       return () => {
@@ -6389,6 +6399,9 @@ function createMockSessionState(
     },
     setFloatingShown(floating: boolean) {
       floatingListeners.forEach((listener) => listener(floating));
+    },
+    emitDocumentsReverted(event) {
+      revertedListeners.forEach((listener) => listener(event));
     },
     emitViewportChange(viewport) {
       launchContext = mergeLaunchContext(launchContext, { viewport });
@@ -6781,6 +6794,8 @@ export interface MockMindooDBAppSessionController {
   getFloatingRequest(): MindooDBAppFloatingInput | null;
   /** Tells the app that Haven now shows (or no longer shows) it floating. */
   emitFloatingChange(floating: boolean): void;
+  /** Tells the app that the user took changes back, see {@link MindooDBAppSession.onDocumentsReverted}. */
+  emitDocumentsReverted(event: MindooDBAppDocumentsRevertedEvent): void;
   emitUiPreferencesChange(uiPreferences: MindooDBAppUiPreferences): void;
   emitLocaleChange(locale: string): void;
   /** Runs the app's `onBeforeClose` listeners, as the host does before a teardown. */
@@ -7098,6 +7113,7 @@ export function createMockMindooDBAppSession(
     emitFloatingChange(floating: boolean) {
       state.setFloatingShown(floating);
     },
+    emitDocumentsReverted: state.emitDocumentsReverted,
     emitUiPreferencesChange: state.emitUiPreferencesChange,
     emitLocaleChange: state.emitLocaleChange,
     emitBeforeClose: state.emitBeforeClose,
@@ -7233,6 +7249,8 @@ export interface FakeBridgeHostController {
   emitHostFocusChange(focused: boolean): void;
   /** Tells the app that Haven now shows (or no longer shows) it floating. */
   emitFloatingChange(floating: boolean): void;
+  /** Tells the app that the user took changes back, see {@link MindooDBAppSession.onDocumentsReverted}. */
+  emitDocumentsReverted(event: MindooDBAppDocumentsRevertedEvent): void;
   /** Push a live-query result to connected apps, as the Haven host would. */
   emitQueryResult(subscriptionId: string, result: MindooDBAppQueryResult): void;
   /** Push a navigator view-changed event to connected apps. */
@@ -7934,6 +7952,8 @@ export function createFakeBridgeHost(
         return { focused: await state.session.hasHostFocus() };
       case "session.setEdgeToEdge":
         return { enabled: await state.session.setEdgeToEdge(params.enabled === true), viewport: null };
+      case "session.watchDocumentsReverted":
+        return { ok: true };
       case "session.setFloating":
         return {
           supported: await state.session.setFloating({
@@ -9308,6 +9328,15 @@ export function createFakeBridgeHost(
         protocol: PROTOCOL,
         kind: "floating-changed",
         floating,
+      };
+      connectedPorts.forEach((port) => port.postMessage(payload));
+    },
+    emitDocumentsReverted(event) {
+      state.emitDocumentsReverted(event);
+      const payload: MindooDBAppBridgeDocumentsRevertedMessage = {
+        protocol: PROTOCOL,
+        kind: "documents-reverted",
+        ...event,
       };
       connectedPorts.forEach((port) => port.postMessage(payload));
     },

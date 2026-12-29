@@ -169,6 +169,7 @@ import type {
   MindooDBAppScanAttachmentResult,
   MindooDBAppWritableAttachmentStream,
   MindooDBAppHostShortcutBinding,
+  MindooDBAppDocumentsRevertedEvent,
   MindooDBAppFloatingInput,
   MindooDBAppNotifyInput,
   MindooDBAppNotifyResult,
@@ -2783,6 +2784,28 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
         listener(message.floating === true);
       }
     });
+  }
+
+  private watchingReverted = false;
+
+  /** Fires after the user discarded changes to documents this app may hold. */
+  onDocumentsReverted(listener: (event: MindooDBAppDocumentsRevertedEvent) => void) {
+    const unsubscribe = this.rpc.addMessageListener((message) => {
+      if (message.kind === "documents-reverted") {
+        listener({ databaseId: message.databaseId, documents: message.documents });
+      }
+    });
+    if (!this.watchingReverted) {
+      this.watchingReverted = true;
+      // Tells Haven that this app needs no reload after a discard.
+      this.rpc.call("session.watchDocumentsReverted", {}).catch((error: unknown) => {
+        this.watchingReverted = false;
+        if (!isMethodNotFoundError(error)) {
+          console.warn("[mindoodb-app-sdk] could not watch for reverted documents", error);
+        }
+      });
+    }
+    return unsubscribe;
   }
 
   /** Fires when the host-focus answer for this launch changes. */
