@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMindooDBAppBridge } from "./createMindooDBAppBridge";
 import type { MindooDBAppBridgePortMessage } from "../types";
@@ -1832,5 +1832,70 @@ describe("createMindooDBAppBridge floating window", () => {
     connectTo("launch-float-old", false);
     const session = await createMindooDBAppBridge().connect();
     await expect(session.setFloating({ enabled: true })).resolves.toBe(false);
+  });
+});
+
+describe("documents the user took changes back from", () => {
+  const event = { databaseId: "main", documents: [{ docId: "doc-1", outcome: "removed" as const }] };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(globalThis, "window");
+  });
+
+  function connectTo(launchId: string, known: boolean) {
+    const requests: string[] = [];
+    let hostPort: MessagePort | null = null;
+    const host = {
+      postMessage(_message: unknown, _targetOrigin?: string, transfer?: Transferable[]) {
+        const port = transfer?.[0] as MessagePort;
+        hostPort = port;
+        port.addEventListener("message", ({ data }: MessageEvent<MindooDBAppBridgePortMessage>) => {
+          if (data.kind !== "request") return;
+          requests.push(data.method);
+          port.postMessage({
+            protocol: "mindoodb-app-bridge",
+            id: data.id,
+            ...(known
+              ? { kind: "success", result: { ok: true } }
+              : { kind: "error", error: { code: "method-not-found", message: "Unknown method." } }),
+          });
+        });
+        port.start();
+        port.postMessage({ protocol: "mindoodb-app-bridge", type: "mindoodb-app:connected" });
+      },
+    };
+    Object.defineProperty(globalThis, "window", {
+      value: { parent: host, opener: null, location: { search: `?mindoodbAppLaunchId=${launchId}` }, setTimeout, clearTimeout },
+      configurable: true,
+    });
+    return { requests, push: () => hostPort?.postMessage({ protocol: "mindoodb-app-bridge", kind: "documents-reverted", ...event }) };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("tells the host once that it listens, and passes the event on until unsubscribed", async () => {
+    const { requests, push } = connectTo("launch-reverted", true);
+    const session = await createMindooDBAppBridge().connect();
+    const first: unknown[] = [];
+    const second: unknown[] = [];
+    const stop = session.onDocumentsReverted((seen) => first.push(seen));
+    session.onDocumentsReverted((seen) => second.push(seen));
+    push();
+    await settle();
+    expect(requests.filter((method) => method === "session.watchDocumentsReverted")).toHaveLength(1);
+    stop();
+    push();
+    await settle();
+    expect(first).toEqual([event]);
+    expect(second).toEqual([event, event]);
+  });
+
+  it("is silent on hosts that predate it", async () => {
+    connectTo("launch-reverted-old", false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const session = await createMindooDBAppBridge().connect();
+    session.onDocumentsReverted(() => undefined);
+    await settle();
+    expect(warn).not.toHaveBeenCalled();
   });
 });

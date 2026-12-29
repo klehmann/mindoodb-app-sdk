@@ -1846,6 +1846,30 @@ export interface MindooDBAppBridgeFloatingChangedMessage {
   floating: boolean;
 }
 
+/** What became of a document whose changes the user took back. */
+export interface MindooDBAppRevertedDocument {
+  docId: string;
+  /**
+   * `removed`: the document was new and does not exist any more.
+   * `restored`: it is as it was before the changes (also when it had been
+   * deleted: it is back).
+   */
+  outcome: "removed" | "restored";
+}
+
+/** Documents of one database the user took changes back from ({@link MindooDBAppSession.onDocumentsReverted}). */
+export interface MindooDBAppDocumentsRevertedEvent {
+  /** The app's logical id of the database. */
+  databaseId: string;
+  documents: MindooDBAppRevertedDocument[];
+}
+
+/** Host → app: see {@link MindooDBAppSession.onDocumentsReverted}. */
+export interface MindooDBAppBridgeDocumentsRevertedMessage extends MindooDBAppDocumentsRevertedEvent {
+  protocol: "mindoodb-app-bridge";
+  kind: "documents-reverted";
+}
+
 /** What {@link MindooDBAppSession.setFloating} asks for. */
 export interface MindooDBAppFloatingInput {
   /** Keep this app visible in a floating window while the user is elsewhere in Haven. */
@@ -4494,6 +4518,7 @@ export type MindooDBAppBridgePortMessage =
   | MindooDBAppBridgeWorkspaceFocusRequestedMessage
   | MindooDBAppBridgeHostFocusChangedMessage
   | MindooDBAppBridgeFloatingChangedMessage
+  | MindooDBAppBridgeDocumentsRevertedMessage
   | MindooDBAppBridgeShelfChangedMessage
   | MindooDBAppBridgeShelfAvailabilityMessage
   | MindooDBAppBridgeAgentInvokeMessage
@@ -8292,6 +8317,25 @@ export interface MindooDBAppSession {
    * window. Returns an unsubscribe function.
    */
   onFloatingChange(listener: (floating: boolean) => void): () => void;
+  /**
+   * Fires after the user took back changes to documents: an AI agent worked in
+   * the app, Haven collected its changes (and the user's own in this window) in
+   * a draft, and the user discarded some of them. The app is not reloaded.
+   *
+   * Views and live queries show the result by themselves, before this fires.
+   * An editor that holds a document in memory acts here: close it when the
+   * document was `removed`; when it was `restored`, load the document anew and
+   * replace the content instead of merging it. Changes, heads and Automerge
+   * replicas from before must not be written any more: they would bring back
+   * what the user discarded. Input not saved yet belongs to the old state too;
+   * offer to keep it as a new document or a copy rather than saving it over
+   * the document.
+   *
+   * Haven asks an app without a listener to save (`onBeforeClose`) before the
+   * discard and reloads its frame afterwards, so register the listener right
+   * after connecting. Older hosts never fire it. Returns an unsubscribe function.
+   */
+  onDocumentsReverted(listener: (event: MindooDBAppDocumentsRevertedEvent) => void): () => void;
   /**
    * Ask Haven to show a notice. The headline is the app name Haven already
    * knows; `text` is the body. Pass the same `id` to update that notice in
