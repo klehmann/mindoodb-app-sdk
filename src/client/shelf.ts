@@ -6,10 +6,12 @@ import {
   type MindooDBAppShelfContent,
   type MindooDBAppShelfEntry,
   type MindooDBAppShelfFileAvailability,
+  type MindooDBAppShelfFolder,
   type MindooDBAppShelfItem,
   type MindooDBAppShelfManageApi,
   type MindooDBAppShelfState,
   type MindooDBAppShelfPutResult,
+  type MindooDBAppShelfSearchResult,
   type MindooDBAppShelfSnippet,
   type MindooDBAppShelfSnippetInput,
 } from "../types";
@@ -109,6 +111,10 @@ export function toShelfAvailability(value: unknown): MindooDBAppShelfFileAvailab
   };
 }
 
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
 /** An entry from Haven, checked; `null` when it is not one. */
 export function toShelfEntry(value: unknown): MindooDBAppShelfEntry | null {
   const raw = (value ?? {}) as Record<string, unknown>;
@@ -134,7 +140,16 @@ export function toShelfEntry(value: unknown): MindooDBAppShelfEntry | null {
     ...(typeof raw.preview === "string" ? { preview: raw.preview } : {}),
     ...(formats.length ? { formats } : {}),
     ...(from && typeof from.appId === "string" && typeof from.label === "string" ? { from: { ...from } } : {}),
+    ...(Array.isArray(raw.folders) ? { folders: strings(raw.folders) } : {}),
+    ...(Number(raw.trashedAt) > 0 ? { trashedAt: Number(raw.trashedAt) } : {}),
+    ...(Number(raw.expiresAt) > 0 ? { expiresAt: Number(raw.expiresAt) } : {}),
   };
+}
+
+function toShelfEntries(value: unknown): MindooDBAppShelfEntry[] {
+  return Array.isArray(value)
+    ? value.map(toShelfEntry).filter((entry): entry is MindooDBAppShelfEntry => entry !== null)
+    : [];
 }
 
 /** The shelf's state from Haven, checked. */
@@ -142,9 +157,7 @@ export function toShelfState(value: unknown): MindooDBAppShelfState {
   const raw = (value ?? {}) as Record<string, unknown>;
   const limits = (raw.limits ?? {}) as Record<string, unknown>;
   return {
-    entries: Array.isArray(raw.entries)
-      ? raw.entries.map(toShelfEntry).filter((entry): entry is MindooDBAppShelfEntry => entry !== null)
-      : [],
+    entries: toShelfEntries(raw.entries),
     tenants: Array.isArray(raw.tenants)
       ? raw.tenants.flatMap((tenant) => {
           const entry = (tenant ?? {}) as Record<string, unknown>;
@@ -157,7 +170,21 @@ export function toShelfState(value: unknown): MindooDBAppShelfState {
     limits: {
       maxItems: Number(limits.maxItems) || 0,
       maxBytes: Number(limits.maxBytes) || 0,
+      ...(Number(limits.maxFileBytes) > 0 ? { maxFileBytes: Number(limits.maxFileBytes) } : {}),
+      ...(Number(limits.trashDays) > 0 ? { trashDays: Number(limits.trashDays) } : {}),
     },
+    // Left out by a Haven that has neither: the app keeps to `remove` there.
+    ...(Array.isArray(raw.folders)
+      ? {
+          folders: raw.folders.flatMap((folder): MindooDBAppShelfFolder[] => {
+            const entry = (folder ?? {}) as Record<string, unknown>;
+            return typeof entry.tenantId === "string" && typeof entry.path === "string" && entry.path
+              ? [{ tenantId: entry.tenantId, path: entry.path }]
+              : [];
+          }),
+        }
+      : {}),
+    ...(Array.isArray(raw.trash) ? { trash: toShelfEntries(raw.trash) } : {}),
   };
 }
 
@@ -190,6 +217,10 @@ export async function toShelfAddPayload(inputs: readonly MindooDBAppShelfAddInpu
   );
 }
 
+function tenantParam(options: { tenantId?: string } | undefined): { tenantId?: string } {
+  return options?.tenantId ? { tenantId: String(options.tenantId) } : {};
+}
+
 /** `session.shelf.manage`: Haven's own shelf app lists and changes the shelf. */
 export class MindooDBAppShelfManageApiImpl implements MindooDBAppShelfManageApi {
   constructor(private readonly rpc: PortRpcClient) {}
@@ -216,11 +247,58 @@ export class MindooDBAppShelfManageApiImpl implements MindooDBAppShelfManageApi 
       items,
       ...(options.tenantId ? { tenantId: String(options.tenantId) } : {}),
     });
-    return (result?.entries ?? []).map(toShelfEntry).filter((entry): entry is MindooDBAppShelfEntry => entry !== null);
+    return toShelfEntries(result?.entries);
   }
 
   async remove(ids: string[]): Promise<void> {
     await this.rpc.call("shelf.remove", { ids: ids.map(String) });
+  }
+
+  async trash(ids: string[]): Promise<void> {
+    await this.rpc.call("shelf.trash", { ids: ids.map(String) });
+  }
+
+  async restore(ids: string[]): Promise<void> {
+    await this.rpc.call("shelf.restore", { ids: ids.map(String) });
+  }
+
+  async emptyTrash(options: { tenantId?: string } = {}): Promise<void> {
+    await this.rpc.call("shelf.emptyTrash", tenantParam(options));
+  }
+
+  async assignFolders(ids: string[], change: { add?: string[]; remove?: string[] }): Promise<void> {
+    await this.rpc.call("shelf.assignFolders", {
+      ids: ids.map(String),
+      add: strings(change?.add),
+      remove: strings(change?.remove),
+    });
+  }
+
+  async createFolder(path: string, options: { tenantId?: string } = {}): Promise<void> {
+    await this.rpc.call("shelf.createFolder", { path: String(path), ...tenantParam(options) });
+  }
+
+  async renameFolder(path: string, name: string, options: { tenantId?: string } = {}): Promise<void> {
+    await this.rpc.call("shelf.renameFolder", { path: String(path), name: String(name), ...tenantParam(options) });
+  }
+
+  async removeFolder(path: string, options: { tenantId?: string } = {}): Promise<void> {
+    await this.rpc.call("shelf.removeFolder", { path: String(path), ...tenantParam(options) });
+  }
+
+  async search(query: string): Promise<MindooDBAppShelfSearchResult> {
+    const result = await this.rpc.call<{ ids?: unknown; complete?: unknown } | null>("shelf.search", { query: String(query) });
+    return { ids: strings(result?.ids), complete: result?.complete === true };
+  }
+
+  async availability(ids: string[]): Promise<Record<string, MindooDBAppShelfFileAvailability>> {
+    const result = await this.rpc.call<{ availability?: Record<string, unknown> } | null>("shelf.availability", { ids: ids.map(String) });
+    return Object.fromEntries(
+      Object.entries(result?.availability ?? {}).flatMap(([id, value]) => {
+        const availability = toShelfAvailability(value);
+        return availability ? [[id, availability] as const] : [];
+      }),
+    );
   }
 
   async setPinned(id: string, pinned: boolean): Promise<void> {

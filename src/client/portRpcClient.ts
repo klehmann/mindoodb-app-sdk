@@ -60,7 +60,7 @@ function normalizeRpcValue<T>(value: T, seen = new WeakMap<object, unknown>()): 
 function toBridgeError(error: MindooDBAppBridgeErrorPayload) {
   const wrapped = new Error(error.message);
   wrapped.name = error.code || "MindooDBAppBridgeError";
-  return wrapped;
+  return error.code ? Object.assign(wrapped, { code: error.code }) : wrapped;
 }
 
 /** Narrows an incoming protocol message to the RPC subset that carries request ids. */

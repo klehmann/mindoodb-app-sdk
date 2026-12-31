@@ -145,7 +145,7 @@ describe("session.shelf.manage (Haven's shelf app)", () => {
       { tenantId: "private", label: "Private" },
     ]);
     expect(state.targetTenantId).toBe("acme");
-    expect(state.limits).toEqual({ maxItems: 100, maxBytes: 200 * 1024 * 1024 });
+    expect(state.limits).toEqual({ maxItems: 2000, maxBytes: 1024 ** 3, maxFileBytes: 200 * 1024 * 1024, trashDays: 30 });
     // Files carry where their shelf keeps attachments; texts do not.
     expect(state.entries.find((entry) => entry.id === file!.id)).toMatchObject({
       storage: "local",
@@ -238,5 +238,113 @@ describe("session.shelf.manage (Haven's shelf app)", () => {
     } finally {
       host.dispose();
     }
+  });
+
+  it("files items in folders, renames and removes folders (Level 1)", async () => {
+    const mock = createMockMindooDBAppSession({ databases: databases() });
+    const session = await mock.bridge.connect();
+    const manage = session.shelf.manage;
+    const [offer, note] = await manage.add([
+      { kind: "file", file: new File(["pdf"], "offer.pdf"), folders: [" Work \\ Offers "] },
+      { kind: "text", text: "Call Anna" },
+    ]);
+    expect(offer!.folders).toEqual(["Work\\Offers"]);
+    expect(note!.folders).toEqual([]);
+
+    // Moving replaces one folder and keeps the others; an existing folder is found whatever its case.
+    await manage.assignFolders([offer!.id, note!.id], { add: ["private"] });
+    await manage.assignFolders([offer!.id], { add: ["WORK\\2027"], remove: ["Work\\Offers"] });
+    const paths = async () => (await manage.state()).folders!.map((folder) => folder.path);
+    const foldersOf = async (id: string) => (await manage.state()).entries.find((entry) => entry.id === id)!.folders;
+    expect(await foldersOf(offer!.id)).toEqual(["private", "Work\\2027"]);
+    expect(await foldersOf(note!.id)).toEqual(["private"]);
+    expect(await paths()).toEqual(["private", "Work", "Work\\2027", "Work\\Offers"]);
+
+    await expect(manage.renameFolder("Work\\2027", "offers")).rejects.toMatchObject({ code: "folder-exists" });
+    await expect(manage.renameFolder("Work", "A\\B")).rejects.toMatchObject({ code: "invalid-name" });
+    await manage.renameFolder("Work", "Job");
+    expect(await foldersOf(offer!.id)).toEqual(["Job\\2027", "private"]);
+    await manage.createFolder("Empty\\Sub");
+    await manage.removeFolder("Job");
+    expect(await paths()).toEqual(["Empty", "Empty\\Sub", "private"]);
+    expect(await foldersOf(offer!.id)).toEqual(["private"]);
+  });
+
+  it("keeps removed items in the trash until they are purged (Level 1)", async () => {
+    const mock = createMockMindooDBAppSession({ databases: databases() });
+    const session = await mock.bridge.connect();
+    const manage = session.shelf.manage;
+    const [first, second] = await manage.add([
+      { kind: "text", text: "One", folders: ["Work"] },
+      { kind: "text", text: "Two" },
+    ]);
+    await manage.trash([first!.id, second!.id]);
+    let state = await manage.state();
+    expect(state.entries).toEqual([]);
+    expect(state.trash!.map((entry) => entry.name).sort()).toEqual(["One", "Two"]);
+    expect(state.trash![0]!.expiresAt! - state.trash![0]!.trashedAt!).toBe(30 * 24 * 60 * 60 * 1000);
+    await manage.restore([first!.id]);
+    state = await manage.state();
+    expect(state.entries).toMatchObject([{ name: "One", folders: ["Work"] }]);
+    expect(state.entries[0]!.trashedAt).toBeUndefined();
+    await manage.emptyTrash();
+    expect((await manage.state()).trash).toEqual([]);
+    expect(await manage.read(second!.id)).toBeNull();
+  });
+
+  it("folders, trash, search and availability work over the bridge (Level 2)", async () => {
+    const host = createFakeBridgeHost({ databases: databases() });
+    host.install();
+    try {
+      const { manage } = (await createMindooDBAppBridge().connect()).shelf;
+      host.shelf.put([
+        { name: "minutes.docx", kind: "file", data: "Budget for the trade fair", folders: ["Work"], addedAt: 1000 },
+        { name: "budget.xlsx", kind: "file", data: "" },
+        { name: "old budget", data: "gone" },
+      ]);
+      const byName = async (name: string) => (await manage.state()).entries.find((entry) => entry.name === name)!;
+      const minutes = await byName("minutes.docx");
+      expect(minutes).toMatchObject({ folders: ["Work"], addedAt: 1000 });
+      const sheet = await byName("budget.xlsx");
+      await manage.trash([(await byName("old budget")).id]);
+      expect(await manage.search("budget")).toEqual({ ids: [sheet.id, minutes.id], complete: true });
+      expect((await manage.search("  ")).ids).toEqual([]);
+
+      await manage.assignFolders([sheet.id], { add: ["Work\\Numbers"] });
+      await manage.createFolder("Later");
+      await manage.renameFolder("Later", "Soon");
+      await manage.removeFolder("Work\\Numbers");
+      expect((await manage.state()).folders).toEqual([
+        { tenantId: "tenant-test", path: "Soon" },
+        { tenantId: "tenant-test", path: "Work" },
+      ]);
+
+      host.shelf.omitAvailability(true);
+      expect((await byName("minutes.docx")).availability).toBeUndefined();
+      expect(await manage.availability([minutes.id, "gone"])).toEqual({
+        [minutes.id]: { state: "local", bytesLocal: minutes.size, pinned: false },
+      });
+      const [trashed] = (await manage.state()).trash!;
+      await manage.restore([trashed!.id]);
+      await manage.trash([trashed!.id]);
+      await manage.emptyTrash({ tenantId: "other" });
+      expect((await manage.state()).trash).toHaveLength(1);
+      await manage.emptyTrash({ tenantId: "tenant-test" });
+      expect((await manage.state()).trash).toEqual([]);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it("plays a Haven without folders and trash", async () => {
+    const mock = createMockMindooDBAppSession({ databases: databases() });
+    const session = await mock.bridge.connect();
+    mock.shelf.withoutFolders(true);
+    const [note] = await session.shelf.manage.add([{ kind: "text", text: "Call Anna" }]);
+    const state = await session.shelf.manage.state();
+    expect(state.folders).toBeUndefined();
+    expect(state.trash).toBeUndefined();
+    expect(state.entries[0]!.folders).toBeUndefined();
+    await expect(session.shelf.manage.trash([note!.id])).rejects.toMatchObject({ code: "method-not-found" });
   });
 });
