@@ -826,14 +826,32 @@ const stop = session.shelf.manage.onChange(() => reload());
 session.shelf.manage.onAvailabilityChange((id, { state, bytesLocal, pinned }) => updateRow(id));
 ```
 
-Every tenant has a shelf of its own; `state()` lists the items of all of them, each with `tenantId` and `tenantLabel`. Nothing leaves the shelf by itself: items stay until the user takes them off, and `add` fails with `shelf-full` beyond `limits`.
+Every tenant has a shelf of its own; `state()` lists the items of all of them, each with `tenantId` and `tenantLabel`. Only the trash empties itself (see below); everything else stays until the user takes it off, and `add` fails with `shelf-full` beyond `limits`.
+
+**Folders, trash and search.** An item can be in several folders, given as paths with a backslash between the levels. Removed items go to the trash and are purged after `limits.trashDays` days, or when the user says so:
+
+```ts
+const { folders, trash } = await session.shelf.manage.state(); // undefined on a Haven without them
+await session.shelf.manage.assignFolders(ids, { add: ["Work\\Offers"], remove: ["Inbox"] }); // other folders stay; missing ones are created
+await session.shelf.manage.createFolder("Work\\2027");
+await session.shelf.manage.renameFolder("Work\\2027", "2028"); // the last level; items and subfolders come along
+await session.shelf.manage.removeFolder("Work\\2028"); // the items stay on the shelf
+await session.shelf.manage.trash(ids); // out of `entries`, into `trash`
+await session.shelf.manage.restore(ids); // back, in the same folders
+await session.shelf.manage.emptyTrash(); // purged: ask the user first, as for `remove`
+const { ids: found, complete } = await session.shelf.manage.search("trade fair"); // names, texts and text in files
+const byId = await session.shelf.manage.availability(visibleIds); // a large shelf leaves it out of `state()`
+```
+
+Entries carry `folders`, those in the trash also `trashedAt` and `expiresAt`. A Haven without all this leaves `folders` and `trash` out of `state()` and answers the calls with `method-not-found`: keep to `remove` there. `complete: false` means Haven is still reading files for the search.
 
 Files carry `storage` and `availability`. `storage` is the tenant shelf's attachment setting on Haven's Sync page. Only with `"onDemand"` do files stay on the server until opened, so offer pinning only then. `setPinned` keeps a file on the device, like `session.attachments.pin`. `pinned` and `availability` (`local`, `remote`, `queued`, `downloading`, `error`) follow it. Texts and links are always on the device, and `setPinned` refuses them with `unsupported`.
 
 In tests:
 - `mock.shelf.entries()`, `mock.shelf.setTenants([...])`, `mock.shelf.allowManage(false)`;
 - `mock.shelf.setAttachmentStorage(tenantId, "onDemand")`, `mock.shelf.setFileState(id, "remote")`;
-- `mock.shelf.put` and `putSnippet` show up in `state()` too.
+- `mock.shelf.put` and `putSnippet` show up in `state()` too; `put` takes `folders`, `addedAt` and `tenantId`;
+- `mock.shelf.addFolders(paths)`, `mock.shelf.setFileText(id, text)` for the search, `mock.shelf.omitAvailability(true)` for a large shelf, `mock.shelf.withoutFolders(true)` for an older Haven.
 
 ##### Right-click: clipboard and shelf
 

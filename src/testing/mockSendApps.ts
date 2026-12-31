@@ -177,6 +177,12 @@ export interface MockShelfInput {
   kind?: "file" | "text" | "url";
   data: Blob | string;
   from?: MindooDBAppIncomingSender;
+  /** Folder paths the item is in (`shelf.manage`). */
+  folders?: string[];
+  /** Epoch milliseconds (default: now). */
+  addedAt?: number;
+  /** The shelf it is on (default: the target tenant). */
+  tenantId?: string;
 }
 
 export interface MockShelfController {
@@ -217,12 +223,47 @@ export interface MockShelfController {
   setAttachmentStorage(tenantId: string, storage: MindooDBAppAttachmentStorage): void;
   /** Plays a file of an on-demand shelf that is only on the server (`"remote"`) or on the device. */
   setFileState(id: string, state: "local" | "remote"): void;
+  /** Creates folders (with their parents) in a tenant's shelf, as made on another device. */
+  addFolders(paths: string[], tenantId?: string): void;
+  /**
+   * The text of a file for `shelf.manage.search`. Files put as a string have it
+   * already; others are found by their name only until a test sets it.
+   */
+  setFileText(id: string, text: string): void;
+  /** Plays a large shelf, where `state()` leaves `availability` out (default false). */
+  omitAvailability(omit: boolean): void;
+  /** Plays a Haven without folders, trash and search (default false). */
+  withoutFolders(legacy: boolean): void;
 }
 
 interface MockManagedItem {
   entry: MindooDBAppShelfEntry;
   file: File;
   snippet?: MindooDBAppShelfSnippet;
+  /** Lower-case text for the search. */
+  text?: string;
+}
+
+/** Folder paths as Haven keeps them: levels trimmed, empty ones dropped. */
+function cleanFolderPath(path: string): string {
+  return path
+    .split("\\")
+    .map((level) => level.trim())
+    .filter(Boolean)
+    .join("\\");
+}
+
+/** `"A\\B\\C"` → `["A", "A\\B", "A\\B\\C"]`. */
+function withParents(path: string): string[] {
+  const levels = path.split("\\");
+  return levels.map((_, index) => levels.slice(0, index + 1).join("\\"));
+}
+
+const SHELF_TRASH_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function shelfError(code: string, message: string) {
+  return Object.assign(new Error(message), { code });
 }
 
 function notAllowedError() {
@@ -241,22 +282,66 @@ export function createMockShelf() {
   const changed = () => changeListeners.forEach((listener) => listener());
   const storageByTenant = new Map<string, MindooDBAppAttachmentStorage>();
   const storageOf = (tenantId: string) => storageByTenant.get(tenantId) ?? "local";
+  const foldersByTenant = new Map<string, Set<string>>();
+  let availabilityOmitted = false;
+  let legacy = false;
   const availabilityListeners = new Set<(id: string, availability: MindooDBAppShelfFileAvailability) => void>();
   function setAvailability(item: MockManagedItem, availability: MindooDBAppShelfFileAvailability) {
     item.entry = { ...item.entry, availability, pinned: availability.pinned };
     availabilityListeners.forEach((listener) => listener(item.entry.id, { ...availability }));
   }
   /** The entry as `shelf.manage` reports it: files carry their tenant's storage. */
-  const reported = (item: MockManagedItem): MindooDBAppShelfEntry => ({
-    ...item.entry,
-    tenantLabel: tenantLabel(item.entry.tenantId),
-    ...(item.entry.kind === "file" ? { storage: storageOf(item.entry.tenantId) } : {}),
-  });
+  const reported = (item: MockManagedItem): MindooDBAppShelfEntry => {
+    const entry: MindooDBAppShelfEntry = {
+      ...item.entry,
+      tenantLabel: tenantLabel(item.entry.tenantId),
+      ...(item.entry.kind === "file" ? { storage: storageOf(item.entry.tenantId) } : {}),
+    };
+    if (legacy) {
+      delete entry.folders;
+      delete entry.trashedAt;
+      delete entry.expiresAt;
+    } else {
+      entry.folders = [...(entry.folders ?? [])].sort((a, b) => a.localeCompare(b));
+    }
+    if (availabilityOmitted) delete entry.availability;
+    return entry;
+  };
   const target = () => (targetTenantId && tenants.some((t) => t.tenantId === targetTenantId) ? targetTenantId : tenants[0]?.tenantId ?? "tenant-test");
   const tenantLabel = (tenantId: string) => tenants.find((t) => t.tenantId === tenantId)?.label ?? "";
 
-  function addManaged(input: Omit<MindooDBAppShelfAddInput, "file"> & { file?: Blob }, tenantId = target()): MindooDBAppShelfEntry {
-    const now = Date.now();
+  /** The path as the tenant's folder is spelled; created with its parents when missing. */
+  function ensureFolder(tenantId: string, input: string): string | null {
+    const path = cleanFolderPath(input);
+    if (!path) return null;
+    const known = foldersByTenant.get(tenantId) ?? new Set<string>();
+    foldersByTenant.set(tenantId, known);
+    let spelled = "";
+    for (const level of path.split("\\")) {
+      const next = spelled ? `${spelled}\\${level}` : level;
+      spelled = [...known].find((folder) => folder.toLowerCase() === next.toLowerCase()) ?? next;
+      known.add(spelled);
+    }
+    return spelled;
+  }
+
+  const sameFolder = (left: string, right: string) => left.toLowerCase() === cleanFolderPath(right).toLowerCase();
+  const isInside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}\\`);
+
+  /** The folder as spelled in each tenant that has it. */
+  function foldersNamed(path: string, tenantId?: string) {
+    return [...foldersByTenant].flatMap(([tenant, known]) => {
+      if (tenantId && tenant !== tenantId) return [];
+      const folder = [...known].find((entry) => sameFolder(entry, path));
+      return folder ? [{ tenant, known, folder }] : [];
+    });
+  }
+
+  function addManaged(
+    input: Omit<MindooDBAppShelfAddInput, "file"> & { file?: Blob },
+    tenantId = target(),
+    now = Date.now(),
+  ): MindooDBAppShelfEntry {
     const text = input.kind === "file" ? undefined : input.text ?? "";
     const name =
       input.name?.trim() ||
@@ -282,6 +367,7 @@ export function createMockShelf() {
       ...(text !== undefined ? { preview: text.slice(0, 280) } : {}),
       ...(formats.length ? { formats: [...formats] } : {}),
       ...(input.from ? { from: { ...input.from } } : {}),
+      folders: legacy ? [] : [...new Set((input.folders ?? []).flatMap((path) => ensureFolder(tenantId, path) ?? []))],
     };
     const snippet: MindooDBAppShelfSnippet | undefined =
       text !== undefined
@@ -296,6 +382,7 @@ export function createMockShelf() {
           }
         : undefined;
     const item: MockManagedItem = { entry, file, ...(snippet ? { snippet } : {}) };
+    if (text !== undefined) item.text = text.toLowerCase();
     managed = [item, ...managed];
     return reported(item);
   }
@@ -305,11 +392,28 @@ export function createMockShelf() {
   }
 
   const manageState = (): MindooDBAppShelfState => ({
-    entries: managed.map(reported),
+    entries: managed.filter((item) => legacy || !item.entry.trashedAt).map(reported),
     tenants: tenants.map((t) => ({ ...t })),
     targetTenantId: target(),
-    limits: { maxItems: 100, maxBytes: 200 * 1024 * 1024 },
+    ...(legacy
+      ? { limits: { maxItems: 100, maxBytes: 200 * 1024 * 1024 } }
+      : {
+          limits: { maxItems: 2000, maxBytes: 1024 ** 3, maxFileBytes: 200 * 1024 * 1024, trashDays: SHELF_TRASH_DAYS },
+          folders: tenants.flatMap(({ tenantId }) =>
+            [...(foldersByTenant.get(tenantId) ?? [])].sort((a, b) => a.localeCompare(b)).map((path) => ({ tenantId, path })),
+          ),
+          trash: managed
+            .filter((item) => item.entry.trashedAt)
+            .sort((a, b) => b.entry.trashedAt! - a.entry.trashedAt!)
+            .map(reported),
+        }),
   });
+
+  /** For the calls a Haven without folders does not know. */
+  function requireFolders() {
+    if (!manageAllowed) throw notAllowedError();
+    if (legacy) throw shelfError("method-not-found", "This Haven has no folders on the shelf.");
+  }
 
   const manage = {
     async state() {
@@ -331,6 +435,102 @@ export function createMockShelf() {
       if (!manageAllowed) throw notAllowedError();
       managed = managed.filter((item) => !ids.includes(item.entry.id));
       changed();
+    },
+    async trash(ids: string[]) {
+      requireFolders();
+      const now = Date.now();
+      for (const item of managed) {
+        if (ids.includes(item.entry.id) && !item.entry.trashedAt) {
+          item.entry = { ...item.entry, trashedAt: now, expiresAt: now + SHELF_TRASH_DAYS * DAY_MS };
+        }
+      }
+      changed();
+    },
+    async restore(ids: string[]) {
+      requireFolders();
+      for (const item of managed) {
+        if (ids.includes(item.entry.id)) {
+          const { trashedAt: _trashedAt, expiresAt: _expiresAt, ...entry } = item.entry;
+          item.entry = entry;
+        }
+      }
+      changed();
+    },
+    async emptyTrash(options: { tenantId?: string } = {}) {
+      requireFolders();
+      managed = managed.filter(
+        (item) => !item.entry.trashedAt || (options.tenantId !== undefined && item.entry.tenantId !== options.tenantId),
+      );
+      changed();
+    },
+    async assignFolders(ids: string[], change: { add?: string[]; remove?: string[] }) {
+      requireFolders();
+      for (const item of managed) {
+        if (!ids.includes(item.entry.id)) continue;
+        const kept = (item.entry.folders ?? []).filter((path) => !(change.remove ?? []).some((gone) => sameFolder(path, gone)));
+        const added = (change.add ?? []).flatMap((path) => ensureFolder(item.entry.tenantId, path) ?? []);
+        item.entry = { ...item.entry, folders: [...new Set([...kept, ...added])] };
+      }
+      changed();
+    },
+    async createFolder(path: string, options: { tenantId?: string } = {}) {
+      requireFolders();
+      if (!ensureFolder(options.tenantId ?? target(), path)) throw shelfError("invalid-name", "The folder needs a name.");
+      changed();
+    },
+    async renameFolder(path: string, name: string, options: { tenantId?: string } = {}) {
+      requireFolders();
+      const clean = name.trim();
+      if (!clean || clean.includes("\\")) throw shelfError("invalid-name", "The folder needs a name without a backslash.");
+      const targets = foldersNamed(path, options.tenantId).map((entry) => {
+        const parent = entry.folder.includes("\\") ? entry.folder.slice(0, entry.folder.lastIndexOf("\\") + 1) : "";
+        return { ...entry, renamed: `${parent}${clean}` };
+      });
+      if (targets.some(({ known, folder, renamed }) => [...known].some((other) => other !== folder && sameFolder(other, renamed)))) {
+        throw shelfError("folder-exists", "There is already a folder of that name.");
+      }
+      for (const { tenant, known, folder, renamed } of targets) {
+        const moved = (entry: string) => (isInside(entry, folder) ? `${renamed}${entry.slice(folder.length)}` : entry);
+        foldersByTenant.set(tenant, new Set([...known].map(moved)));
+        for (const item of managed) {
+          if (item.entry.tenantId === tenant) item.entry = { ...item.entry, folders: (item.entry.folders ?? []).map(moved) };
+        }
+      }
+      changed();
+    },
+    async removeFolder(path: string, options: { tenantId?: string } = {}) {
+      requireFolders();
+      for (const { tenant, known, folder } of foldersNamed(path, options.tenantId)) {
+        foldersByTenant.set(tenant, new Set([...known].filter((entry) => !isInside(entry, folder))));
+        for (const item of managed) {
+          if (item.entry.tenantId === tenant) {
+            item.entry = { ...item.entry, folders: (item.entry.folders ?? []).filter((entry) => !isInside(entry, folder)) };
+          }
+        }
+      }
+      changed();
+    },
+    async search(query: string) {
+      requireFolders();
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const inName = (item: MockManagedItem) => words.every((word) => item.entry.name.toLowerCase().includes(word));
+      const found = managed.filter(
+        (item) =>
+          words.length > 0 &&
+          !item.entry.trashedAt &&
+          words.every((word) => `${item.entry.name.toLowerCase()}\n${item.text ?? ""}`.includes(word)),
+      );
+      // A match in the name is the better one, as in Haven.
+      found.sort((a, b) => Number(inName(b)) - Number(inName(a)));
+      return { ids: found.map((item) => item.entry.id), complete: true };
+    },
+    async availability(ids: string[]) {
+      requireFolders();
+      return Object.fromEntries(
+        managed.flatMap((item) =>
+          ids.includes(item.entry.id) && item.entry.availability ? [[item.entry.id, { ...item.entry.availability }]] : [],
+        ),
+      );
     },
     async setPinned(id: string, pinned: boolean) {
       if (!manageAllowed) throw notAllowedError();
@@ -366,6 +566,7 @@ export function createMockShelf() {
           text: input.text,
           ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
         };
+        item.text = input.text.toLowerCase();
         item.file = new File([input.text], title, { type: item.entry.type });
         item.entry = { ...item.entry, name: title, preview: input.text.slice(0, 280), size: item.file.size };
       }
@@ -463,6 +664,9 @@ export function createMockShelf() {
     },
   };
 
+  const stringList = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
+  const tenantOption = (input: Record<string, unknown>) => (typeof input.tenantId === "string" ? { tenantId: input.tenantId } : {});
+
   async function dispatch(method: string, params: unknown) {
     const input = (params ?? {}) as Record<string, unknown>;
     switch (method) {
@@ -493,6 +697,31 @@ export function createMockShelf() {
       case "shelf.remove":
         await manage.remove(Array.isArray(input.ids) ? input.ids.map(String) : []);
         return { result: { ok: true } };
+      case "shelf.trash":
+        await manage.trash(stringList(input.ids));
+        return { result: { ok: true } };
+      case "shelf.restore":
+        await manage.restore(stringList(input.ids));
+        return { result: { ok: true } };
+      case "shelf.emptyTrash":
+        await manage.emptyTrash(tenantOption(input));
+        return { result: { ok: true } };
+      case "shelf.assignFolders":
+        await manage.assignFolders(stringList(input.ids), { add: stringList(input.add), remove: stringList(input.remove) });
+        return { result: { ok: true } };
+      case "shelf.createFolder":
+        await manage.createFolder(String(input.path), tenantOption(input));
+        return { result: { ok: true } };
+      case "shelf.renameFolder":
+        await manage.renameFolder(String(input.path), String(input.name), tenantOption(input));
+        return { result: { ok: true } };
+      case "shelf.removeFolder":
+        await manage.removeFolder(String(input.path), tenantOption(input));
+        return { result: { ok: true } };
+      case "shelf.search":
+        return { result: await manage.search(String(input.query)) };
+      case "shelf.availability":
+        return { result: { availability: await manage.availability(stringList(input.ids)) } };
       case "shelf.setPinned":
         await manage.setPinned(String(input.id), input.pinned === true);
         return { result: { ok: true } };
@@ -552,11 +781,15 @@ export function createMockShelf() {
       // The shelf app sees them as well.
       for (const input of items) {
         const kind = input.kind ?? (typeof input.data === "string" ? "text" : "file");
-        addManaged(
+        const shared = { kind, name: input.name, from: input.from, folders: input.folders };
+        const entry = addManaged(
           kind === "file"
-            ? { kind, name: input.name, type: input.type, file: typeof input.data === "string" ? new Blob([input.data]) : input.data, from: input.from }
-            : { kind, name: input.name, text: typeof input.data === "string" ? input.data : "", from: input.from },
+            ? { ...shared, type: input.type, file: typeof input.data === "string" ? new Blob([input.data]) : input.data }
+            : { ...shared, text: typeof input.data === "string" ? input.data : "" },
+          input.tenantId ?? target(),
+          input.addedAt ?? Date.now(),
         );
+        if (kind === "file" && typeof input.data === "string") findManaged(entry.id)!.text = input.data.toLowerCase();
       }
       changed();
     },
@@ -591,6 +824,22 @@ export function createMockShelf() {
       if (!item || item.entry.kind !== "file") return;
       const pinnedNow = item.entry.availability?.pinned === true;
       setAvailability(item, { state, bytesLocal: state === "local" ? item.entry.size : 0, pinned: pinnedNow });
+    },
+    addFolders(paths, tenantId = target()) {
+      paths.forEach((path) => ensureFolder(tenantId, path));
+      changed();
+    },
+    setFileText(id, text) {
+      const item = findManaged(id);
+      if (item) item.text = text.toLowerCase();
+    },
+    omitAvailability(omit) {
+      availabilityOmitted = omit;
+      changed();
+    },
+    withoutFolders(value) {
+      legacy = value;
+      changed();
     },
   };
 

@@ -2403,6 +2403,35 @@ export interface MindooDBAppShelfEntry {
   formats?: Array<"html" | "markdown">;
   /** The app it was put on the shelf from. */
   from?: MindooDBAppIncomingSender;
+  /**
+   * The folders the item is in, as paths with a backslash between the levels
+   * (`"Work\\Offers"`); an item can be in several. `[]` when it is in none,
+   * absent on a Haven without folders.
+   */
+  folders?: string[];
+  /** Epoch milliseconds; only on items in {@link MindooDBAppShelfState.trash}. */
+  trashedAt?: number;
+  /** When the trash gives the item up for good (epoch milliseconds). */
+  expiresAt?: number;
+}
+
+/** A folder of the shelf ({@link MindooDBAppShelfState.folders}). */
+export interface MindooDBAppShelfFolder {
+  /** Every tenant's shelf has folders of its own. */
+  tenantId: string;
+  /** Levels separated by a backslash: `"Work\\Offers"`. Parents are listed too. */
+  path: string;
+}
+
+/** What {@link MindooDBAppShelfManageApi.search} found. */
+export interface MindooDBAppShelfSearchResult {
+  /** Ids of the items that match, the best match first. Items in the trash are left out. */
+  ids: string[];
+  /**
+   * False while Haven still reads the shelf for the search (or could not): then
+   * only names and previews were searched for some items. Ask again a little later.
+   */
+  complete: boolean;
 }
 
 /** Whether a file on the shelf is on this device (see {@link MindooDBAppAttachmentAvailability}). */
@@ -2427,9 +2456,21 @@ export interface MindooDBAppShelfState {
   /**
    * Per tenant: at most `maxItems` items and `maxBytes` bytes. Nothing leaves the
    * shelf by itself; when it is full, {@link MindooDBAppShelfManageApi.add} fails
-   * with `shelf-full`.
+   * with `shelf-full`. The trash counts too. `maxFileBytes` is the largest single
+   * file, `trashDays` how long the trash keeps an item (both absent on older Havens).
    */
-  limits: { maxItems: number; maxBytes: number };
+  limits: { maxItems: number; maxBytes: number; maxFileBytes?: number; trashDays?: number };
+  /**
+   * Every folder of every tenant, empty ones too, sorted by path. Absent on a
+   * Haven without folders; the folder calls answer `method-not-found` there.
+   */
+  folders?: MindooDBAppShelfFolder[];
+  /**
+   * Items in the trash, last removed first. They are not in {@link entries}.
+   * Absent on a Haven without a trash: there {@link MindooDBAppShelfManageApi.remove}
+   * is the only way to take an item off.
+   */
+  trash?: MindooDBAppShelfEntry[];
 }
 
 /** Something the shelf app puts on the shelf ({@link MindooDBAppShelfManageApi.add}). */
@@ -2448,6 +2489,8 @@ export interface MindooDBAppShelfAddInput {
   offers?: MindooDBAppContentOffer[];
   /** The app the item came from, e.g. the source of a drop. */
   from?: MindooDBAppIncomingSender;
+  /** Folder paths to put it in; missing folders are created. Older Havens ignore them. */
+  folders?: string[];
 }
 
 /** One item with its content ({@link MindooDBAppShelfManageApi.read}). */
@@ -2475,8 +2518,44 @@ export interface MindooDBAppShelfManageApi {
    * `shelf-full` when they do not fit, with a message in the user's language.
    */
   add(inputs: MindooDBAppShelfAddInput[], options?: { tenantId?: string }): Promise<MindooDBAppShelfEntry[]>;
-  /** Takes items off for good: deleted and purged on every device. */
+  /**
+   * Takes items off for good, from the shelf or the trash: deleted and purged on
+   * every device. Cannot be undone, so ask the user first; {@link trash} can.
+   */
   remove(ids: string[]): Promise<void>;
+  /**
+   * Moves items to the trash. {@link restore} brings them back, folders included;
+   * after `limits.trashDays` days Haven purges them.
+   */
+  trash(ids: string[]): Promise<void>;
+  /** Takes items out of the trash again. */
+  restore(ids: string[]): Promise<void>;
+  /** Purges everything in the trash, of one tenant or of all. Ask the user first. */
+  emptyTrash(options?: { tenantId?: string }): Promise<void>;
+  /**
+   * Puts items into folders and takes them out of others, leaving all their other
+   * folders alone. Folders in `add` that do not exist yet are created in the
+   * item's tenant. Moving is `{ add: [to], remove: [from] }`.
+   */
+  assignFolders(ids: string[], change: { add?: string[]; remove?: string[] }): Promise<void>;
+  /** Creates a folder with its parents (default: in the target tenant). */
+  createFolder(path: string, options?: { tenantId?: string }): Promise<void>;
+  /**
+   * Gives the last level of `path` a new name; items and subfolders come along.
+   * Without `tenantId` in every tenant that has the folder. Fails with
+   * `invalid-name` for an empty name or one with a backslash, and with
+   * `folder-exists` when a folder of that name is already there.
+   */
+  renameFolder(path: string, name: string, options?: { tenantId?: string }): Promise<void>;
+  /** Removes a folder and its subfolders. The items stay on the shelf. */
+  removeFolder(path: string, options?: { tenantId?: string }): Promise<void>;
+  /** Searches names, texts and the text of files (Office documents, PDF, plain text). */
+  search(query: string): Promise<MindooDBAppShelfSearchResult>;
+  /**
+   * Whether files are on this device, by id. {@link state} leaves `availability`
+   * out on a large shelf: ask here for the rows on screen.
+   */
+  availability(ids: string[]): Promise<Record<string, MindooDBAppShelfFileAvailability>>;
   /**
    * Keeps a file on this device (or lets it go again), like
    * {@link MindooDBAppAttachmentApi.pin}: matters when the entry's `storage` is
