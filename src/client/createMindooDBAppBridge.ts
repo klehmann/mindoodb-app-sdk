@@ -58,6 +58,7 @@ import { MindooDBAppInkApiImpl } from "./ink";
 import { MindooDBAppForeignContentClient } from "./foreignContent";
 import { MindooDBAppActionsApiImpl } from "./actions";
 import { MindooDBAppBackgroundTasksApiImpl } from "./backgroundTasks";
+import { callWithViewUpdate } from "./viewUpdate";
 import { PortRpcClient } from "./portRpcClient";
 import type {
   MindooDBAppComponentsApi,
@@ -166,6 +167,8 @@ import type {
   MindooDBAppViewNavigatorPageResult,
   MindooDBAppViewNavigatorRangeQuery,
   MindooDBAppViewNavigatorSelectionState,
+  MindooDBAppViewUpdate,
+  MindooDBAppViewUpdateOptions,
   MindooDBAppViewUpdateStats,
   MindooDBAppScanAttachmentResult,
   MindooDBAppWritableAttachmentStream,
@@ -554,7 +557,19 @@ class MindooDBAppViewNavigatorImpl implements MindooDBAppViewNavigator {
     private readonly rpc: PortRpcClient,
     private readonly navigatorId: string,
     private viewCursor: string | null,
-  ) {}
+    // An older Haven does not say: its views are always complete.
+    private complete = true,
+  ) {
+    if (complete) return;
+    const stop = rpc.addMessageListener((message) => {
+      if (!isViewChangedFor(navigatorId, message) || !message.complete) return;
+      this.complete = true;
+      stop();
+    });
+    this.stopListening = stop;
+  }
+
+  private stopListening = () => {};
 
   /** Shorthand: call an RPC method with the navigator ID automatically injected. */
   private async call<TResult>(
@@ -575,12 +590,41 @@ class MindooDBAppViewNavigatorImpl implements MindooDBAppViewNavigator {
     return this.viewCursor;
   }
 
-  async refresh(): Promise<string | null> {
-    const result = await this.call<{ viewCursor: string | null }>(
-      "viewNavigators.refresh",
+  async refresh(options?: MindooDBAppViewUpdateOptions): Promise<string | null> {
+    this.updated(
+      await callWithViewUpdate<ViewNavigatorState>(
+        this.rpc,
+        "viewNavigators.refresh",
+        { navigatorId: this.navigatorId },
+        options,
+      ),
     );
-    this.viewCursor = result.viewCursor;
     return this.viewCursor;
+  }
+
+  async updateView(milliseconds = 50): Promise<MindooDBAppViewUpdate> {
+    try {
+      const result = await this.call<ViewNavigatorState & { state: MindooDBAppViewUpdate }>(
+        "viewNavigators.updateView",
+        { milliseconds },
+      );
+      this.updated(result);
+      return result.state;
+    } catch (error) {
+      if (!isMethodNotFoundError(error)) throw error;
+      await this.refresh();
+      return { phase: "view", source: "", processed: 0, total: 0, done: true };
+    }
+  }
+
+  isComplete(): boolean {
+    return this.complete;
+  }
+
+  private updated({ viewCursor, complete = true }: ViewNavigatorState) {
+    this.viewCursor = viewCursor;
+    this.complete = complete;
+    if (complete) this.stopListening();
   }
 
   onDidUpdate(
@@ -844,8 +888,30 @@ class MindooDBAppViewNavigatorImpl implements MindooDBAppViewNavigator {
   }
 
   async dispose(): Promise<void> {
+    this.stopListening();
     await this.call("viewNavigators.dispose");
   }
+}
+
+/** What Haven tells of the view behind a navigator; an older one leaves out `complete`. */
+type ViewNavigatorState = { viewCursor: string | null; complete?: boolean };
+
+/** Opens a navigator. One that arrives after the app stopped waiting is released again. */
+async function openNavigator(
+  rpc: PortRpcClient,
+  method: string,
+  params: Record<string, unknown>,
+  options?: MindooDBAppViewNavigatorOpenOptions,
+): Promise<MindooDBAppViewNavigator> {
+  const { onProgress, signal, ...rest } = options ?? {};
+  const { navigatorId, viewCursor, complete } = await callWithViewUpdate<ViewNavigatorState & { navigatorId: string }>(
+    rpc,
+    method,
+    { ...params, ...(options ? { options: rest } : {}) },
+    { onProgress, signal },
+    (late) => void rpc.call("viewNavigators.dispose", { navigatorId: late.navigatorId }).catch(() => undefined),
+  );
+  return new MindooDBAppViewNavigatorImpl(rpc, navigatorId, viewCursor, complete);
 }
 
 /**
@@ -2706,15 +2772,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
   async createViewNavigator(
     input: MindooDBAppCreateViewNavigatorInput,
   ): Promise<MindooDBAppViewNavigator> {
-    const result = await this.rpc.call<{
-      navigatorId: string;
-      viewCursor: string | null;
-    }>("session.createViewNavigator", input);
-    return new MindooDBAppViewNavigatorImpl(
-      this.rpc,
-      result.navigatorId,
-      result.viewCursor,
-    );
+    return await openNavigator(this.rpc, "session.createViewNavigator", { ...input }, input.options);
   }
 
   /**
@@ -2727,15 +2785,7 @@ class MindooDBAppSessionImpl implements MindooDBAppSession {
     viewId: string,
     options?: MindooDBAppViewNavigatorOpenOptions,
   ): Promise<MindooDBAppViewNavigator> {
-    const result = await this.rpc.call<{
-      navigatorId: string;
-      viewCursor: string | null;
-    }>("session.openViewNavigator", { viewId, options: options ?? {} });
-    return new MindooDBAppViewNavigatorImpl(
-      this.rpc,
-      result.navigatorId,
-      result.viewCursor,
-    );
+    return await openNavigator(this.rpc, "session.openViewNavigator", { viewId, options: {} }, options);
   }
 
   /** Subscribe to host-pushed theme changes (dark/light mode, color tokens). */

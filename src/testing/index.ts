@@ -86,6 +86,7 @@ import type {
   MindooDBAppBridgeThemeChangedMessage,
   MindooDBAppBridgeUiPreferencesChangedMessage,
   MindooDBAppBridgeViewChangedMessage,
+  MindooDBAppBridgeViewUpdateProgressMessage,
   MindooDBAppBridgeViewportChangedMessage,
   MindooDBAppCapability,
   MindooDBAppCreateViewNavigatorInput,
@@ -189,6 +190,8 @@ import type {
   MindooDBAppViewNavigatorPageResult,
   MindooDBAppViewNavigatorRangeQuery,
   MindooDBAppViewNavigatorSelectionState,
+  MindooDBAppViewUpdate,
+  MindooDBAppViewUpdateOptions,
   MindooDBAppViewUpdateStats,
   MindooDBAppViewCursorDocumentListResult,
   MindooDBAppViewport,
@@ -2505,11 +2508,15 @@ function mockSummaryDocument(
  * after the write), and the next call rebuilds the view from the current
  * documents. Rebuilding resets the cursor position. The stats carry no
  * counts — the mock does not diff views.
+ *
+ * `filling` counts for a view opened `asIs`: it starts empty, and each step
+ * brings the next documents.
  */
 function createLiveMockViewNavigator(
   initial: MindooDBAppViewNavigator,
   rebuild: () => Promise<MindooDBAppViewNavigator | null>,
   subscribe: (onChange: () => void) => () => void,
+  filling: MockViewFilling,
 ): MindooDBAppViewNavigator {
   let inner = initial;
   let stale = false;
@@ -2539,6 +2546,25 @@ function createLiveMockViewNavigator(
           return () => listeners.delete(listener);
         };
       }
+      if (property === "isComplete") return () => filling.isComplete();
+      const changed = () => {
+        stale = true;
+        for (const listener of listeners) listener({ addedCount: 0, removedCount: 0 });
+      };
+      if (property === "updateView") {
+        return async () => {
+          const isBehind = !filling.isComplete();
+          const update = filling.step();
+          if (isBehind) changed();
+          return update;
+        };
+      }
+      if (property === "refresh") {
+        return async (options?: MindooDBAppViewUpdateOptions) => {
+          await filling.run(options, changed);
+          return await (await current()).refresh();
+        };
+      }
       return async (...args: unknown[]) => {
         if (property === "dispose") {
           unsubscribe();
@@ -2551,6 +2577,52 @@ function createLiveMockViewNavigator(
       };
     },
   });
+}
+
+/** So many documents a step of the mock's views has. */
+const MOCK_VIEW_STEP = 100;
+
+type MockViewFilling = {
+  /** The view shows the first so many documents. */
+  limit(): number;
+  isComplete(): boolean;
+  step(): MindooDBAppViewUpdate;
+  /** Everything, with progress, until it is complete or stopped. */
+  run(options: MindooDBAppViewUpdateOptions | undefined, changed?: () => void): Promise<void>;
+};
+
+function createMockViewFilling(count: () => number, source: string): MockViewFilling {
+  let limit = 0;
+  let isComplete = false;
+  const step = (): MindooDBAppViewUpdate => {
+    const total = count();
+    limit = isComplete ? total : Math.min(total, limit + MOCK_VIEW_STEP);
+    isComplete ||= limit === total;
+    return { phase: "view", source, processed: limit, total, done: isComplete };
+  };
+  return {
+    limit: () => (isComplete ? Infinity : limit),
+    isComplete: () => isComplete,
+    step,
+    async run({ onProgress, signal } = {}, changed = () => {}) {
+      const throwIfStopped = () => {
+        if (signal?.aborted) throw new DOMException("The update of the view was stopped.", "AbortError");
+      };
+      throwIfStopped();
+      let isOver = isComplete;
+      if (isOver) onProgress?.(step());
+      while (!isOver) {
+        const update = step();
+        isOver = update.done;
+        changed();
+        onProgress?.(update);
+        if (isOver) break;
+        // As in Haven, others get their turn between the steps.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        throwIfStopped();
+      }
+    },
+  };
 }
 
 function projectMockFields(
@@ -3064,6 +3136,10 @@ function createDefaultViewNavigator(): MindooDBAppViewNavigator {
     async refresh() {
       return viewCursor;
     },
+    async updateView() {
+      return { phase: "view", source: "", processed: 0, total: 0, done: true };
+    },
+    isComplete: () => true,
     onDidUpdate(_listener) {
       return () => {};
     },
@@ -5475,12 +5551,18 @@ function createMockSessionState(
             throw new Error(`Unknown test database for filing store "${joined.name}": ${joined.databaseId}`);
           }
         }
+        const documentsOf = (databaseId: string) => databaseViewDocumentLists.get(databaseId)?.() ?? [];
+        const filling = createMockViewFilling(
+          () => input.databaseIds.reduce((sum, databaseId) => sum + documentsOf(databaseId).length, 0),
+          input.databaseIds[0] ?? "",
+        );
+        const { asIs, onProgress, signal } = input.options ?? {};
+        if (!asIs) await filling.run({ onProgress, signal });
         const build = () =>
           createEvaluatingViewNavigator(
             input,
             input.databaseIds.flatMap((databaseId) => {
-              const list = databaseViewDocumentLists.get(databaseId);
-              const documents = list ? list() : [];
+              const documents = documentsOf(databaseId);
               if (filingStores.length === 0) return documents;
               return documents.map((document) => ({
                 ...document,
@@ -5491,7 +5573,7 @@ function createMockSessionState(
                     : [];
                 },
               }));
-            }),
+            }).slice(0, filling.limit()),
           );
         const subscribe = (onChange: () => void) => {
           // Filing changes live in the filing databases: listen there too.
@@ -5504,7 +5586,7 @@ function createMockSessionState(
         };
         const evaluating = await build();
         if (evaluating) {
-          return createLiveMockViewNavigator(evaluating, build, subscribe);
+          return createLiveMockViewNavigator(evaluating, build, subscribe, filling);
         }
         console.warn(
           "[mindoodb-app-sdk/testing] mindoodb peer not available; using empty view navigator. Install mindoodb as a devDependency for evaluating VirtualViews.",
@@ -5515,6 +5597,7 @@ function createMockSessionState(
           await createDefaultViewNavigator(),
           async () => null,
           subscribe,
+          filling,
         );
     };
     databaseViewApis.set(definition.info.id, {
@@ -7661,6 +7744,51 @@ export function createFakeBridgeHost(
     installed = true;
   }
 
+  const viewUpdates = new Map<string, AbortController>();
+  /** Runs `work` with the progress and the stop of an app's `updateId`, as Haven does. */
+  async function withViewUpdate<T>(
+    port: MessagePort,
+    params: Record<string, unknown>,
+    work: (options: MindooDBAppViewUpdateOptions) => Promise<T>,
+  ): Promise<T> {
+    if (typeof params.updateId !== "string") return await work({});
+    const { updateId } = params;
+    const abort = new AbortController();
+    viewUpdates.set(updateId, abort);
+    try {
+      return await work({
+        signal: abort.signal,
+        onProgress: (progress) =>
+          port.postMessage({
+            protocol: PROTOCOL,
+            kind: "view-update-progress",
+            updateId,
+            progress,
+          } satisfies MindooDBAppBridgeViewUpdateProgressMessage),
+      });
+    } finally {
+      viewUpdates.delete(updateId);
+    }
+  }
+
+  /** Keeps a navigator for the app and tells it of changes. */
+  function registerNavigator(navigator: MindooDBAppViewNavigator) {
+    const navigatorId = `navigator-${(viewCounter += 1)}`;
+    viewSessions.set(navigatorId, navigator);
+    navigator.onDidUpdate((stats) => {
+      if (!viewSessions.has(navigatorId)) return;
+      const payload: MindooDBAppBridgeViewChangedMessage = {
+        protocol: PROTOCOL,
+        kind: "view-changed",
+        navigatorId,
+        stats,
+        complete: navigator.isComplete(),
+      };
+      connectedPorts.forEach((port) => port.postMessage(payload));
+    });
+    return { navigatorId, viewCursor: null, complete: navigator.isComplete() };
+  }
+
   async function resolveViewNavigator(viewId: string) {
     const existing = viewSessions.get(viewId);
     if (existing) {
@@ -7718,7 +7846,7 @@ export function createFakeBridgeHost(
     });
   }
 
-  async function handleBuiltinRequest(request: MindooDBAppBridgeRpcRequest) {
+  async function handleBuiltinRequest(port: MessagePort, request: MindooDBAppBridgeRpcRequest) {
     const params = request.params as Record<string, unknown>;
     switch (request.method) {
       case "session.getLaunchContext":
@@ -7756,46 +7884,32 @@ export function createFakeBridgeHost(
         state.getDatabase(String(params.databaseId));
         return { ok: true };
       }
-      case "session.createViewNavigator": {
-        const navigatorId = `navigator-${(viewCounter += 1)}`;
-        const navigator = await state.createViewNavigator({
-          databaseIds: Array.isArray(params.databaseIds)
-            ? params.databaseIds.map((entry) => String(entry))
-            : [],
-          definition: params.definition as MindooDBAppViewDefinition,
-          categorizationStyle:
-            params.categorizationStyle === "category_then_document"
-              ? "category_then_document"
-              : "document_then_category",
-          options: params.options as
-            | MindooDBAppViewNavigatorOpenOptions
-            | undefined,
-          ...(Array.isArray(params.filingStores)
-            ? { filingStores: params.filingStores as MindooDBAppCreateViewNavigatorInput["filingStores"] }
-            : {}),
-        });
-        viewSessions.set(navigatorId, navigator);
-        navigator.onDidUpdate((stats) => {
-          if (!viewSessions.has(navigatorId)) return;
-          const payload: MindooDBAppBridgeViewChangedMessage = {
-            protocol: PROTOCOL,
-            kind: "view-changed",
-            navigatorId,
-            stats,
-          };
-          connectedPorts.forEach((port) => port.postMessage(payload));
-        });
-        return { navigatorId };
-      }
-      case "session.openViewNavigator": {
-        const navigatorId = `navigator-${(viewCounter += 1)}`;
-        const navigator = await state.openViewNavigator(
-          String(params.viewId),
-          params.options as MindooDBAppViewNavigatorOpenOptions | undefined,
+      case "session.createViewNavigator":
+        return registerNavigator(
+          await withViewUpdate(port, params, (update) =>
+            state.createViewNavigator({
+              databaseIds: Array.isArray(params.databaseIds) ? params.databaseIds.map((entry) => String(entry)) : [],
+              definition: params.definition as MindooDBAppViewDefinition,
+              categorizationStyle:
+                params.categorizationStyle === "category_then_document"
+                  ? "category_then_document"
+                  : "document_then_category",
+              options: { ...(params.options as MindooDBAppViewNavigatorOpenOptions | undefined), ...update },
+              ...(Array.isArray(params.filingStores)
+                ? { filingStores: params.filingStores as MindooDBAppCreateViewNavigatorInput["filingStores"] }
+                : {}),
+            }),
+          ),
         );
-        viewSessions.set(navigatorId, navigator);
-        return { navigatorId };
-      }
+      case "session.openViewNavigator":
+        return registerNavigator(
+          await withViewUpdate(port, params, (update) =>
+            state.openViewNavigator(String(params.viewId), {
+              ...(params.options as MindooDBAppViewNavigatorOpenOptions | undefined),
+              ...update,
+            }),
+          ),
+        );
       case "menus.show":
         return await state.session.menus.show(
           request.params as unknown as MindooDBAppShowMenuInput,
@@ -8757,10 +8871,19 @@ export function createFakeBridgeHost(
         return await (
           await resolveViewNavigator(String(params.navigatorId))
         ).getDefinition();
-      case "viewNavigators.refresh":
-        return await (
-          await resolveViewNavigator(String(params.navigatorId))
-        ).refresh();
+      case "viewNavigators.refresh": {
+        const navigator = await resolveViewNavigator(String(params.navigatorId));
+        const viewCursor = await withViewUpdate(port, params, (options) => navigator.refresh(options));
+        return { viewCursor, complete: navigator.isComplete() };
+      }
+      case "viewNavigators.updateView": {
+        const navigator = await resolveViewNavigator(String(params.navigatorId));
+        const update = await navigator.updateView(Number(params.milliseconds));
+        return { viewCursor: null, complete: update.done, state: update };
+      }
+      case "viewNavigators.cancelUpdate":
+        viewUpdates.get(String(params.updateId))?.abort();
+        return null;
       case "viewNavigators.current.get":
         return await (
           await resolveViewNavigator(String(params.navigatorId))
@@ -9179,7 +9302,7 @@ export function createFakeBridgeHost(
           succeed(agentResult.result);
           return;
         }
-        const builtinResult = await handleBuiltinRequest(message);
+        const builtinResult = await handleBuiltinRequest(port, message);
         if (builtinResult === NOT_HANDLED) {
           // The code a Haven without this method answers with, so the
           // client's fallbacks for older hosts run here too.
