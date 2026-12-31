@@ -27,6 +27,7 @@ const DOCUMENT_REQUIREMENTS: Record<string, Requirement> = {
   getDefaultCreateKeyId: ["create"],
   listCreateKeys: ["create"],
   update: ["update"],
+  updateMany: ["update"],
   applyAutomergeChanges: ["update"],
   applyAutomergeChangesBatch: ["update"],
   addRecipients: ["update"],

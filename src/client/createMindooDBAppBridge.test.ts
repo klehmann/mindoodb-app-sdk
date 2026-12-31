@@ -1697,6 +1697,58 @@ describe("createMindooDBAppBridge safe area", () => {
     Reflect.deleteProperty(globalThis, "document");
   });
 
+  it("updates many documents in one call, or one by one on older hosts", async () => {
+    const calls: { method: string; params: any }[] = [];
+    let supported = true;
+    let mayRead = true;
+    const host = {
+      postMessage(_message: unknown, _targetOrigin?: string, transfer?: Transferable[]) {
+        const port = transfer?.[0] as MessagePort;
+        port.addEventListener("message", (event: MessageEvent<MindooDBAppBridgePortMessage>) => {
+          const message = event.data;
+          if (message.kind !== "request") return;
+          const params = message.params as any;
+          calls.push({ method: message.method, params });
+          const answer = (part: object) => port.postMessage({ protocol: "mindoodb-app-bridge", id: message.id, ...part });
+          const fail = (code: string) => answer({ kind: "error", error: { code, message: code } });
+          if (message.method === "documents.updateMany") {
+            if (supported) answer({ kind: "success", result: { changed: ["a"], skipped: ["b"] } });
+            else fail("method-not-found");
+          } else if (message.method === "documents.get") {
+            if (mayRead) answer({ kind: "success", result: params.docId === "gone" ? null : { id: params.docId } });
+            else fail("forbidden");
+          } else if (message.method === "documents.update" && params.docId === "locked") fail("access-denied");
+          else answer({ kind: "success", result: { id: params?.docId } });
+        });
+        port.start();
+        port.postMessage({ protocol: "mindoodb-app-bridge", type: "mindoodb-app:connected" });
+      },
+    };
+    Object.defineProperty(globalThis, "window", {
+      value: { parent: host, opener: null, location: { search: "?mindoodbAppLaunchId=launch-many" }, setTimeout, clearTimeout },
+      configurable: true,
+    });
+    const session = await createMindooDBAppBridge().connect();
+    const { documents } = await session.openDatabase("main");
+    const updates = ["a", "gone", "a", "c"].map((docId, n) => ({ docId, patch: { set: { n } } }));
+    const methods = () => calls.splice(0).map((call) => call.method.replace("documents.", ""));
+    calls.length = 0;
+
+    expect(await documents.updateMany([])).toEqual({ changed: [], skipped: [] });
+    expect(calls).toEqual([]);
+    expect(await documents.updateMany(updates)).toEqual({ changed: ["a"], skipped: ["b"] });
+    expect(calls.splice(0)).toEqual([{ method: "documents.updateMany", params: { databaseId: "main", updates } }]);
+
+    supported = false;
+    expect(await documents.updateMany(updates)).toEqual({ changed: ["a", "c"], skipped: ["gone"] });
+    expect(methods()).toEqual(["updateMany", "get", "update", "get", "update", "get", "update"]);
+    await expect(documents.updateMany([{ docId: "locked", patch: {} }, ...updates])).rejects.toThrow("access-denied");
+    expect(methods()).toEqual(["updateMany", "get", "update"]);
+    mayRead = false;
+    expect(await documents.updateMany(updates.slice(2))).toEqual({ changed: ["a", "c"], skipped: [] });
+    await session.disconnect();
+  });
+
   /** A host that answers `session.setEdgeToEdge` (or not) and can push viewport changes. */
   function connectTo(launchId: string, supportsEdgeToEdge: boolean) {
     const variables = new Map<string, string>();

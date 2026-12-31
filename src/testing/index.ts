@@ -4224,6 +4224,21 @@ function createDatabaseHandle(
       notifyLiveQueries();
       return { ...updated, ...mockDecryptionKeyId(stored), ...mockDocumentVersion(stored.heads) };
     },
+    async updateMany(updates) {
+      // Mirrors the host: missing, deleted and unreadable documents are skipped.
+      const changed = new Set<string>();
+      const skipped = new Set<string>();
+      for (const { docId, patch } of updates) {
+        const existing = storedDocuments.get(docId);
+        if (!existing || existing.isDeleted || existing.inaccessible) {
+          skipped.add(docId);
+          continue;
+        }
+        await defaultDocuments.update(docId, patch);
+        changed.add(docId);
+      }
+      return { changed: [...changed], skipped: [...skipped] };
+    },
     async addRecipients(docId, recipients, options) {
       const existing = storedDocuments.get(docId);
       const current =
@@ -8264,6 +8279,14 @@ export function createFakeBridgeHost(
           .documents.createMany(
             (Array.isArray(params.inputs) ? params.inputs : []) as Parameters<
               MindooDBAppDatabase["documents"]["createMany"]
+            >[0],
+          );
+      case "documents.updateMany":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.updateMany(
+            (Array.isArray(params.updates) ? params.updates : []) as Parameters<
+              MindooDBAppDatabase["documents"]["updateMany"]
             >[0],
           );
       case "documents.deleteMany":

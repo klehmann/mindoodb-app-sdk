@@ -1513,6 +1513,20 @@ export interface MindooDBAppUpdateDocumentInput {
   richTextSteps?: MindooDBAppRichTextStepPatch[];
 }
 
+/** One document of an `updateMany` call. */
+export interface MindooDBAppDocumentUpdate {
+  docId: string;
+  patch: MindooDBAppUpdateDocumentInput;
+}
+
+/** What an `updateMany` call did, by document id. */
+export interface MindooDBAppUpdateManyResult {
+  /** The updated documents in input order, each once. */
+  changed: string[];
+  /** Missing, deleted or unreadable documents. */
+  skipped: string[];
+}
+
 /** Query used for history lookups at a specific timestamp. */
 export interface MindooDBAppHistoryQuery {
   timestamp: number;
@@ -5892,6 +5906,23 @@ export interface MindooDBAppDocumentApi {
     docId: string,
     patch: MindooDBAppUpdateDocumentInput,
   ): Promise<MindooDBAppDocument>;
+  /**
+   * Update many documents in one host round trip, much faster than one
+   * {@link update} after the other. Every document gets the same revision as
+   * with `update()`; documents that are missing, deleted or not readable are
+   * skipped and reported. Repeated ids are applied in the given order.
+   * Requires the `update` capability; the write access policy is checked for
+   * every document.
+   *
+   * The host writes in parts (up to 200 documents or 4 MiB). When a part
+   * fails, nothing of it is written, earlier parts stay, and the call rejects;
+   * the error's `message` says how many documents are changed. Repeating the
+   * call is safe for patches that set values.
+   *
+   * On hosts that do not support the bulk RPC yet, the client falls back to
+   * sequential `update()` calls, which stop at the first error.
+   */
+  updateMany(updates: MindooDBAppDocumentUpdate[]): Promise<MindooDBAppUpdateManyResult>;
   /**
    * Add readers to a document created with {@link MindooDBAppCreateDocumentInput.recipients}.
    * One key wrap per new user, no rotation — new readers can decrypt the

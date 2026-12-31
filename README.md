@@ -2318,6 +2318,16 @@ await db.documents.update(docId, {
 
 Haven applies the patch causally at `baseHeads` and merges it with any concurrent changes that arrived since, the same way the text and rich-text APIs do. List inserts authored against the same `baseHeads` interleave cleanly via Automerge's list CRDT instead of overwriting each other — which is exactly what makes two users inserting different rows on the same worksheet at the same time merge into a consistent grid rather than a last-writer-wins.
 
+To change many documents, use `documents.updateMany()` instead of a loop. Haven writes them together, which is many times faster from about a hundred documents on. Every document still gets its own revision, as with `update()`:
+
+```ts
+const { changed, skipped } = await db.documents.updateMany(
+  tasks.map((task) => ({ docId: task.id, patch: { set: { status: "done" } } })),
+);
+```
+
+`skipped` lists documents that are missing, deleted or not readable. The access rules are checked for every document. Haven writes in parts of up to 200 documents or 4 MiB: when a part fails, nothing of it is written, earlier parts stay, and the call rejects with a message that says how many documents were changed. On a Haven version without this method, the SDK sends one `update()` after the other.
+
 Patch flavors compose. `set`/`unset` (top-level fields), `json`, `text`, and `richText` can all appear in the same `documents.update()` call and are applied atomically to one new document revision. Prefer small, intentional operations over whole-document rewrites so MindooDB change tracking stays meaningful and Automerge produces cleaner merges.
 
 ### Typed values: atomic strings, counters, timestamps, text
