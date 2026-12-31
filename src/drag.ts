@@ -397,6 +397,27 @@ function readPreviewElement(source: HTMLElement, options: MindooDBAppDragBindSou
   return typeof options.preview === "function" ? options.preview() : options.preview;
 }
 
+/** Distance between the pointer and a preview that hangs beside it. */
+const DRAG_PREVIEW_GAP_PX = 12;
+
+function isOffScreen(element: HTMLElement): boolean {
+  const { right, bottom } = element.getBoundingClientRect();
+  return right <= 0 || bottom <= 0;
+}
+
+/**
+ * Where the pointer is on the preview: where the user took hold of the source. A preview
+ * drawn only for the drag hangs below the pointer, so it does not cover the target; one
+ * smaller than the source hangs at its corner rather than far away.
+ */
+function dragHotspot(x: number, y: number, preview: { width: number; height: number }, offScreen: boolean) {
+  if (offScreen) return { hotspotX: -DRAG_PREVIEW_GAP_PX, hotspotY: -DRAG_PREVIEW_GAP_PX };
+  return {
+    hotspotX: x <= preview.width ? x : Math.min(DRAG_PREVIEW_GAP_PX, preview.width),
+    hotspotY: y <= preview.height ? y : Math.min(DRAG_PREVIEW_GAP_PX, preview.height),
+  };
+}
+
 /**
  * Start a host drag from a pointer gesture. Mouse/pen use a move threshold;
  * touch waits for a long-press so lists can still scroll.
@@ -419,6 +440,8 @@ export function bindDragSource(
     origin: { x: number; y: number };
     pointerType: string;
     preview: Promise<MindooDBAppDragPreview>;
+    /** The preview is an element drawn only for the drag, kept outside the viewport. */
+    offScreen: boolean;
     timer: ReturnType<typeof setTimeout> | null;
     started: boolean;
   } | null = null;
@@ -453,6 +476,7 @@ export function bindDragSource(
     const hotX = event.clientX - element.getBoundingClientRect().left;
     const hotY = event.clientY - element.getBoundingClientRect().top;
     const pointer = { x: event.clientX, y: event.clientY };
+    const offScreen = active.offScreen;
     void (async () => {
       const preview = await active?.preview;
       if (!active || active.pointerId !== pointerId || !preview) {
@@ -463,10 +487,7 @@ export function bindDragSource(
         ...(files.length ? { files } : {}),
         preview: {
           ...preview,
-          // The pointer is outside a preview smaller than the element (another
-          // element's, or one scaled down): the preview then hangs at its corner.
-          hotspotX: hotX <= preview.width ? hotX : Math.min(12, preview.width),
-          hotspotY: hotY <= preview.height ? hotY : Math.min(12, preview.height),
+          ...dragHotspot(hotX, hotY, preview, offScreen),
         },
         pointer,
         allowedEffects: ["copy"],
@@ -503,6 +524,7 @@ export function bindDragSource(
       pointerId: event.pointerId,
       origin: { x: event.clientX, y: event.clientY },
       pointerType: event.pointerType,
+      offScreen: isOffScreen(previewElement),
       preview: snapshotElementToPng(previewElement).catch(() => ({
         png: MINIMAL_DRAG_PREVIEW_PNG.buffer.slice(0),
         width: Math.max(1, Math.round(previewElement.getBoundingClientRect().width) || 160),

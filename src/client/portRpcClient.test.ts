@@ -21,6 +21,27 @@ describe("PortRpcClient", () => {
     client.dispose();
   });
 
+  it("rejects with the host's error code, as name and as code", async () => {
+    const channel = new MessageChannel();
+    const client = new PortRpcClient(channel.port1);
+    channel.port2.addEventListener("message", (event) => {
+      channel.port2.postMessage({
+        protocol: "mindoodb-app-bridge",
+        kind: "error",
+        id: event.data.id,
+        error: { code: "method-not-found", message: "Unknown method." },
+      });
+    });
+    channel.port2.start();
+
+    await expect(client.call("session.getMediaGateway", {})).rejects.toMatchObject({
+      name: "method-not-found",
+      code: "method-not-found",
+      message: "Unknown method.",
+    });
+    client.dispose();
+  });
+
   it("normalizes proxy params into cloneable plain data before posting", async () => {
     const channel = new MessageChannel();
     const client = new PortRpcClient(channel.port1);
