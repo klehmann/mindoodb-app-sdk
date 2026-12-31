@@ -4224,6 +4224,21 @@ function createDatabaseHandle(
       notifyLiveQueries();
       return { ...updated, ...mockDecryptionKeyId(stored), ...mockDocumentVersion(stored.heads) };
     },
+    async updateMany(updates) {
+      // Mirrors the host: missing, deleted and unreadable documents are skipped.
+      const changed = new Set<string>();
+      const skipped = new Set<string>();
+      for (const { docId, patch } of updates) {
+        const existing = storedDocuments.get(docId);
+        if (!existing || existing.isDeleted || existing.inaccessible) {
+          skipped.add(docId);
+          continue;
+        }
+        await defaultDocuments.update(docId, patch);
+        changed.add(docId);
+      }
+      return { changed: [...changed], skipped: [...skipped] };
+    },
     async addRecipients(docId, recipients, options) {
       const existing = storedDocuments.get(docId);
       const current =
@@ -4380,6 +4395,20 @@ function createDatabaseHandle(
         notifyLiveQueries();
       }
       return { ok: true as const };
+    },
+    async undeleteMany(docIds) {
+      const changed: string[] = [];
+      const skipped: string[] = [];
+      for (const docId of new Set(docIds)) {
+        const existing = storedDocuments.get(docId);
+        if (!existing?.isDeleted || existing.inaccessible) {
+          skipped.push(docId);
+          continue;
+        }
+        await defaultDocuments.undelete(docId);
+        changed.push(docId);
+      }
+      return { changed, skipped };
     },
     async canCreate(): Promise<MindooDBAppAccessDecision> {
       return { allowed: true, reason: "allowed (test host)", tier: "tier1" };
@@ -8266,6 +8295,14 @@ export function createFakeBridgeHost(
               MindooDBAppDatabase["documents"]["createMany"]
             >[0],
           );
+      case "documents.updateMany":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.updateMany(
+            (Array.isArray(params.updates) ? params.updates : []) as Parameters<
+              MindooDBAppDatabase["documents"]["updateMany"]
+            >[0],
+          );
       case "documents.deleteMany":
         return await state
           .getDatabase(String(params.databaseId))
@@ -8343,6 +8380,10 @@ export function createFakeBridgeHost(
         return await state
           .getDatabase(String(params.databaseId))
           .documents.undelete(String(params.docId));
+      case "documents.undeleteMany":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.undeleteMany(Array.isArray(params.docIds) ? params.docIds.map(String) : []);
       case "documents.requestPurge":
         return await state
           .getDatabase(String(params.databaseId))

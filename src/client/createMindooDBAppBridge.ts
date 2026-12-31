@@ -126,6 +126,7 @@ import type {
   MindooDBAppIdentityApi,
   MindooDBAppTimestampApi,
   MindooDBAppLaunchContext,
+  MindooDBAppUpdateManyResult,
   MindooDBAppViewport,
   MindooDBAppLiveQuerySubscription,
   MindooDBAppDragApi,
@@ -1252,6 +1253,36 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
           docId,
           patch,
         }),
+      updateMany: async (updates) => {
+        if (updates.length === 0) return { changed: [], skipped: [] };
+        try {
+          return await this.rpc.call<MindooDBAppUpdateManyResult>("documents.updateMany", {
+            databaseId: this.databaseId,
+            updates,
+          });
+        } catch (error) {
+          if (!isMethodNotFoundError(error)) throw error;
+          // Older Haven host without the bulk RPC: sequential updates.
+          const changed = new Set<string>();
+          const skipped = new Set<string>();
+          for (const { docId, patch } of updates) {
+            if (skipped.has(docId)) continue;
+            // Such a host reports a missing document as a plain error, so ask first.
+            const known = changed.has(docId) || (await this.rpc.call("documents.get", { databaseId: this.databaseId, docId }).catch((failure) => {
+              // An app that may write but not read cannot ask; then the update itself tells.
+              if (failure instanceof Error && failure.name === "forbidden") return true;
+              throw failure;
+            }));
+            if (!known) {
+              skipped.add(docId);
+              continue;
+            }
+            await this.rpc.call("documents.update", { databaseId: this.databaseId, docId, patch });
+            changed.add(docId);
+          }
+          return { changed: [...changed], skipped: [...skipped] };
+        }
+      },
       addRecipients: async (docId, recipients, options) =>
         await this.rpc.call("documents.addRecipients", {
           databaseId: this.databaseId,
@@ -1321,6 +1352,35 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
           databaseId: this.databaseId,
           docId,
         }),
+      undeleteMany: async (docIds) => {
+        if (docIds.length === 0) return { changed: [], skipped: [] };
+        try {
+          return await this.rpc.call<MindooDBAppUpdateManyResult>("documents.undeleteMany", {
+            databaseId: this.databaseId,
+            docIds,
+          });
+        } catch (error) {
+          if (!isMethodNotFoundError(error)) throw error;
+          // Older Haven host without the bulk RPC: sequential undeletes.
+          const changed: string[] = [];
+          const skipped: string[] = [];
+          for (const docId of new Set(docIds)) {
+            // Such a host answers the same for a document that is not deleted, so ask first.
+            const alive = await this.rpc.call("documents.get", { databaseId: this.databaseId, docId }).catch((failure) => {
+              if (failure instanceof Error && failure.name === "forbidden") return null;
+              throw failure;
+            });
+            const back =
+              !alive &&
+              (await this.rpc.call("documents.undelete", { databaseId: this.databaseId, docId }).catch((failure) => {
+                if (failure instanceof Error && /\bnot found\b/i.test(failure.message)) return false;
+                throw failure;
+              }));
+            (back ? changed : skipped).push(docId);
+          }
+          return { changed, skipped };
+        }
+      },
       requestPurge: async (docIds) =>
         await this.rpc.call("documents.requestPurge", {
           databaseId: this.databaseId,
