@@ -463,8 +463,10 @@ export function bindDragSource(
         ...(files.length ? { files } : {}),
         preview: {
           ...preview,
-          hotspotX: hotX,
-          hotspotY: hotY,
+          // The pointer is outside a preview smaller than the element (another
+          // element's, or one scaled down): the preview then hangs at its corner.
+          hotspotX: hotX <= preview.width ? hotX : Math.min(12, preview.width),
+          hotspotY: hotY <= preview.height ? hotY : Math.min(12, preview.height),
         },
         pointer,
         allowedEffects: ["copy"],

@@ -1,6 +1,8 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { MindooDBAppDragStartInput } from "./types";
+
 import {
   DEFAULT_DRAG_LONG_PRESS_MS,
   MINDOODB_APP_MAX_DRAG_PAYLOAD_BYTES,
@@ -176,6 +178,26 @@ describe("bindDragSource", () => {
     });
     unbind();
     element.remove();
+  });
+
+  it("hangs a preview smaller than the source at the pointer", async () => {
+    const element = mountSource();
+    const chip = document.createElement("span");
+    Object.defineProperty(chip, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: -100, width: 40, height: 20, right: 40, bottom: -80, x: 0, y: -100, toJSON: () => ({}) }),
+    });
+    document.body.appendChild(chip);
+    const start = vi.fn(async (_input: MindooDBAppDragStartInput) => ({ action: "cancelled" as const, reason: "gap" as const }));
+    const unbind = bindDragSource(element, { offers: [{ type: "text/plain", data: "hi" }], preview: chip }, start);
+    const at = (clientX: number) => ({ button: 0, pointerId: 1, pointerType: "mouse", clientX, clientY: 25, bubbles: true });
+    // 70 px into the source: past the chip's 40 px, but within its 20 px of height.
+    element.dispatchEvent(new PointerEvent("pointerdown", at(80)));
+    window.dispatchEvent(new PointerEvent("pointermove", at(95)));
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    expect(start.mock.calls[0]![0].preview).toMatchObject({ width: 40, hotspotX: 12, hotspotY: 5 });
+    unbind();
+    element.remove();
+    chip.remove();
   });
 
   it("forwards pointer moves and the button-up after the host drag starts", async () => {
