@@ -1743,6 +1743,17 @@ export interface MindooDBAppBridgeViewChangedMessage {
   kind: "view-changed";
   navigatorId: string;
   stats: MindooDBAppViewUpdateStats;
+  /** `true` once the view is complete; hosts before this field do not send it. */
+  complete?: boolean;
+}
+
+/** Host-pushed progress of an update an app waits for (see {@link MindooDBAppViewUpdateOptions}). */
+export interface MindooDBAppBridgeViewUpdateProgressMessage {
+  protocol: "mindoodb-app-bridge";
+  kind: "view-update-progress";
+  /** The id the app gave with the call. */
+  updateId: string;
+  progress: MindooDBAppViewUpdate;
 }
 
 /**
@@ -4511,6 +4522,7 @@ export type MindooDBAppBridgePortMessage =
   | MindooDBAppBridgeQueryResultMessage
   | MindooDBAppBridgeAttachmentAvailabilityMessage
   | MindooDBAppBridgeViewChangedMessage
+  | MindooDBAppBridgeViewUpdateProgressMessage
   | MindooDBAppBridgeBeforeCloseMessage
   | MindooDBAppBridgeBeforeCloseAck
   | MindooDBAppBridgeShortcutsChangedMessage
@@ -7005,8 +7017,48 @@ export interface MindooDBAppViewEntry {
   isVisible: boolean;
 }
 
+/**
+ * How far a view is, as `updateView` of the MindooDB SDKs answers it. The
+ * numbers of a phase go on over several calls until the view is complete.
+ */
+export interface MindooDBAppViewUpdate {
+  /**
+   * `summary`: reads the fields of new and changed documents. `fulltext`:
+   * reads their words, for views that search. `view`: makes the rows.
+   */
+  phase: "summary" | "fulltext" | "view";
+  /** Names the database it works for; empty when the host does not say. */
+  source: string;
+  /** Documents of this phase that are done. */
+  processed: number;
+  /** Documents of this phase in all. */
+  total: number;
+  /** The view is complete. */
+  done: boolean;
+}
+
+/** For whoever waits until a view is complete. */
+export interface MindooDBAppViewUpdateOptions {
+  /** Hears how far the view is, at most about 20 times a second. A Haven without it stays silent. */
+  onProgress?: (update: MindooDBAppViewUpdate) => void;
+  /**
+   * Stops: the call rejects with an `AbortError`. What is done stays, and the
+   * next call goes on from there. Other navigators of the same view that
+   * still wait for it get it complete.
+   */
+  signal?: AbortSignal;
+}
+
 /** Options that shape which subtree and entry kinds a navigator exposes. */
-export interface MindooDBAppViewNavigatorOpenOptions {
+export interface MindooDBAppViewNavigatorOpenOptions extends MindooDBAppViewUpdateOptions {
+  /**
+   * Open the view as it is, also when it is not complete, instead of waiting
+   * for that (default `false`). Rows may be missing and counts and totals too
+   * low until {@link MindooDBAppViewNavigator.isComplete}. Nothing fills it
+   * by itself: call `refresh()` or `updateView()`; `onDidUpdate` fires as
+   * rows arrive. A Haven without it opens the complete view.
+   */
+  asIs?: boolean;
   /** Emit category entries (default `true`). */
   includeCategories?: boolean;
   /** Emit document entries (default `true`). */
@@ -7140,9 +7192,22 @@ export interface MindooDBAppViewNavigator {
   /**
    * Force an incremental catch-up of the underlying view and return the new
    * view cursor. Rarely needed when {@link onDidUpdate} is used — the host
-   * keeps live views current on its own.
+   * keeps live views current on its own. Completes a view opened `asIs`.
    */
-  refresh(): Promise<string | null>;
+  refresh(options?: MindooDBAppViewUpdateOptions): Promise<string | null>;
+  /**
+   * Bring the view up to date for about `milliseconds` (default 50) and tell
+   * how far it is. Call it again until `done`; each call goes on where the
+   * last one ended. It can take longer: the time is looked at between small
+   * groups of documents. For a view opened `asIs`; a Haven without it does
+   * everything in the first call.
+   */
+  updateView(milliseconds?: number): Promise<MindooDBAppViewUpdate>;
+  /**
+   * Whether the view had all rows when Haven last told: `false` only after
+   * opening it `asIs`, until it is filled.
+   */
+  isComplete(): boolean;
   /**
    * Subscribe to host-pushed view updates: the host keeps the underlying
    * view bound to its databases' change feeds and fires this listener

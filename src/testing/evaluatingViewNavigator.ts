@@ -469,6 +469,11 @@ function wrapNavigator(
     async refresh() {
       return viewCursor;
     },
+    // createLiveMockViewNavigator answers for views that fill in steps.
+    async updateView() {
+      return { phase: "view", source: "", processed: 0, total: 0, done: true };
+    },
+    isComplete: () => true,
     onDidUpdate(listener) {
       updateListeners.add(listener);
       return () => updateListeners.delete(listener);

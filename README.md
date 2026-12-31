@@ -3477,6 +3477,40 @@ const unsubscribe = navigator.onDidUpdate(({ addedCount, removedCount }) => {
 unsubscribe();
 ```
 
+**A large view the first time** -- Haven makes a view once and then only follows changes. The first time, over many documents, takes a while. Opening waits for the complete view; `onProgress` tells how far it is, and an `AbortSignal` stops it. What is done stays, also after Haven was closed, and the next open goes on from there:
+
+```ts
+const stop = new AbortController();
+cancelButton.onclick = () => stop.abort();
+
+const navigator = await session.createViewNavigator({
+  databaseIds: ["main"],
+  definition,
+  options: {
+    signal: stop.signal, // rejects with an AbortError
+    onProgress: ({ phase, processed, total }) => showProgress(phase, processed / total),
+  },
+});
+```
+
+`refresh({ onProgress, signal })` takes the same. Or show what is there at once, and let the rows arrive:
+
+```ts
+const navigator = await session.createViewNavigator({ databaseIds: ["main"], definition, options: { asIs: true } });
+navigator.onDidUpdate(() => void rerenderVisiblePage());
+await rerenderVisiblePage(); // rows may be missing: navigator.isComplete() is false
+
+await navigator.refresh(); // fills it; onDidUpdate fires as rows arrive
+// or step by step, about 50 ms each, for as long as the app wants it:
+while (!(await navigator.updateView(50)).done);
+```
+
+- Until `isComplete()`, rows are missing, and counts, totals and positions change. Mark such a list, and don't take a missing row for a deleted document. A root category that is not there yet has no entries.
+- `phase` is `"summary"` (reads the fields of documents), `"fulltext"` (reads their words, for views that search) or `"view"` (makes the rows). `processed` and `total` count the documents of that phase and go on over several calls.
+- Navigators of the same view share the work: whoever joins sees the progress of the run under way. A run ends when nobody waits for it any more, or when the app closes.
+- A step can take longer than asked: the time is looked at between groups of documents.
+- On a Haven without this, opening returns the complete view as before, without progress, and `asIs` is ignored. `isComplete()` is then `true`, and `updateView()` does everything in one call. A stopped call rejects at once, but such a Haven finishes the work.
+
 The expression language is fully declarative: apps define filter and column logic through a typed builder API that compiles to JSON-safe expression objects. No app-provided JavaScript runs inside the bridge host.
 
 #### Performance notes
@@ -3485,7 +3519,7 @@ The expression language is fully declarative: apps define filter and column logi
 - Pass `useFullDocuments: true` in `createViewNavigator` input to force the document path explicitly — the escape hatch for views that deliberately need full document data.
 - `goto*()` and `getCurrentEntry()` are lightweight stateful cursor operations. They may still produce many bridge round-trips if you call them for every rendered row.
 - `entriesForward()` and `entriesBackward()` exist specifically to reduce those round-trips for UI rendering.
-- `refresh()` performs an incremental catch-up on the host-side view (no pipeline rebuild). With `onDidUpdate` in place you rarely need it — the host pushes updates on its own.
+- `refresh()` performs an incremental catch-up on the host-side view (no pipeline rebuild). With `onDidUpdate` in place you rarely need it — the host pushes updates on its own. It completes a view opened `asIs`.
 - `session.listDocumentsSinceViewCursor(cursor)` remains available as a **legacy polling/delta-sync path**; prefer `onDidUpdate` pushes and `documents.liveQuery()` for keeping UI current.
 - Child/key/range helpers operate on the same host-side navigator session. They do not create a separate query engine.
 
@@ -3918,7 +3952,9 @@ interface MindooDBAppUpdateDocumentInput {
 | Method                                                     | Returns                                           |
 | ---------------------------------------------------------- | ------------------------------------------------- |
 | `getDefinition()`                                          | `Promise<MindooDBAppViewDefinition>`              |
-| `refresh()`                                                | `Promise<string \| null>` (new view cursor)       |
+| `refresh(options?)`                                        | `Promise<string \| null>` (new view cursor)       |
+| `updateView(milliseconds?)`                                | `Promise<MindooDBAppViewUpdate>`                  |
+| `isComplete()`                                             | `boolean`                                         |
 | `onDidUpdate(listener)`                                    | `() => void` (unsubscribe)                        |
 | `getViewCursor()`                                          | `Promise<string \| null>`                         |
 | `getCurrentEntry()`                                        | `Promise<MindooDBAppViewEntry \| null>`           |
