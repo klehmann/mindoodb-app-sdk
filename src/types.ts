@@ -1519,11 +1519,11 @@ export interface MindooDBAppDocumentUpdate {
   patch: MindooDBAppUpdateDocumentInput;
 }
 
-/** What an `updateMany` call did, by document id. */
+/** What an `updateMany` or `undeleteMany` call did, by document id. */
 export interface MindooDBAppUpdateManyResult {
-  /** The updated documents in input order, each once. */
+  /** The changed documents in input order, each once. */
   changed: string[];
-  /** Missing, deleted or unreadable documents. */
+  /** Missing, deleted (for `undeleteMany`: not deleted) or unreadable documents. */
   skipped: string[];
 }
 
@@ -6009,6 +6009,17 @@ export interface MindooDBAppDocumentApi {
    * {@link delete}). Requires the `delete` capability.
    */
   undelete(docId: string): Promise<{ ok: true }>;
+  /**
+   * Bring many deleted documents back in one host round trip, much faster than
+   * one {@link undelete} after the other. Written in parts and reported like
+   * {@link updateMany}: `changed` lists the documents that are back, `skipped`
+   * those that are missing, purged, not deleted or not readable. The write
+   * access policy is checked for every document. Repeating the call is safe.
+   *
+   * On hosts that do not support the bulk RPC yet, the client falls back to
+   * sequential `undelete()` calls, which stop at the first error.
+   */
+  undeleteMany(docIds: string[]): Promise<MindooDBAppUpdateManyResult>;
   /**
    * Hard-delete documents for good: their whole history, attachments
    * included, on every device and on the server. Only for documents that are

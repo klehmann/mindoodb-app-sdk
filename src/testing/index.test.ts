@@ -1952,6 +1952,10 @@ describe("mindoodb-app-sdk/testing", () => {
     await database.documents.deleteMany(["chunk_a"]);
     expect(await database.documents.updateMany([{ docId: "chunk_a", patch: { set: { n: 3 } } }]))
       .toEqual({ changed: [], skipped: ["chunk_a"] });
+    expect(await database.documents.undeleteMany(["none", "chunk_a", "chunk_a"])).toEqual({ changed: ["chunk_a"], skipped: ["none"] });
+    expect((await database.documents.get("chunk_a"))?.data).toMatchObject({ n: 2 });
+    expect(await database.documents.undeleteMany(["chunk_a"])).toEqual({ changed: [], skipped: ["chunk_a"] });
+    await database.documents.deleteMany(["chunk_a"]);
     expect((await database.documents.list()).items.some((doc) => doc.id === "chunk_a")).toBe(false);
 
     host.dispose();

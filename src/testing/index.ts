@@ -4396,6 +4396,20 @@ function createDatabaseHandle(
       }
       return { ok: true as const };
     },
+    async undeleteMany(docIds) {
+      const changed: string[] = [];
+      const skipped: string[] = [];
+      for (const docId of new Set(docIds)) {
+        const existing = storedDocuments.get(docId);
+        if (!existing?.isDeleted || existing.inaccessible) {
+          skipped.push(docId);
+          continue;
+        }
+        await defaultDocuments.undelete(docId);
+        changed.push(docId);
+      }
+      return { changed, skipped };
+    },
     async canCreate(): Promise<MindooDBAppAccessDecision> {
       return { allowed: true, reason: "allowed (test host)", tier: "tier1" };
     },
@@ -8366,6 +8380,10 @@ export function createFakeBridgeHost(
         return await state
           .getDatabase(String(params.databaseId))
           .documents.undelete(String(params.docId));
+      case "documents.undeleteMany":
+        return await state
+          .getDatabase(String(params.databaseId))
+          .documents.undeleteMany(Array.isArray(params.docIds) ? params.docIds.map(String) : []);
       case "documents.requestPurge":
         return await state
           .getDatabase(String(params.databaseId))

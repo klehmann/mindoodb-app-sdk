@@ -1714,8 +1714,12 @@ describe("createMindooDBAppBridge safe area", () => {
           if (message.method === "documents.updateMany") {
             if (supported) answer({ kind: "success", result: { changed: ["a"], skipped: ["b"] } });
             else fail("method-not-found");
-          } else if (message.method === "documents.get") {
-            if (mayRead) answer({ kind: "success", result: params.docId === "gone" ? null : { id: params.docId } });
+          } else if (message.method === "documents.undeleteMany") {
+            if (supported) answer({ kind: "success", result: { changed: ["a"], skipped: ["b"] } });
+            else fail("method-not-found");
+          } else if (message.method === "documents.undelete" && params.docId === "gone") fail("Document gone not found");
+          else if (message.method === "documents.get") {
+            if (mayRead) answer({ kind: "success", result: ["gone", "deleted"].includes(params.docId) ? null : { id: params.docId } });
             else fail("forbidden");
           } else if (message.method === "documents.update" && params.docId === "locked") fail("access-denied");
           else answer({ kind: "success", result: { id: params?.docId } });
@@ -1744,6 +1748,13 @@ describe("createMindooDBAppBridge safe area", () => {
     expect(methods()).toEqual(["updateMany", "get", "update", "get", "update", "get", "update"]);
     await expect(documents.updateMany([{ docId: "locked", patch: {} }, ...updates])).rejects.toThrow("access-denied");
     expect(methods()).toEqual(["updateMany", "get", "update"]);
+    supported = true;
+    expect(await documents.undeleteMany([])).toEqual({ changed: [], skipped: [] });
+    expect(await documents.undeleteMany(["a", "b"])).toEqual({ changed: ["a"], skipped: ["b"] });
+    expect(calls.splice(0)).toEqual([{ method: "documents.undeleteMany", params: { databaseId: "main", docIds: ["a", "b"] } }]);
+    supported = false;
+    expect(await documents.undeleteMany(["deleted", "a", "gone", "deleted"])).toEqual({ changed: ["deleted"], skipped: ["a", "gone"] });
+    expect(methods()).toEqual(["undeleteMany", "get", "undelete", "get", "get", "undelete"]);
     mayRead = false;
     expect(await documents.updateMany(updates.slice(2))).toEqual({ changed: ["a", "c"], skipped: [] });
     await session.disconnect();

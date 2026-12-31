@@ -1352,6 +1352,35 @@ class MindooDBAppDatabaseImpl implements MindooDBAppDatabase {
           databaseId: this.databaseId,
           docId,
         }),
+      undeleteMany: async (docIds) => {
+        if (docIds.length === 0) return { changed: [], skipped: [] };
+        try {
+          return await this.rpc.call<MindooDBAppUpdateManyResult>("documents.undeleteMany", {
+            databaseId: this.databaseId,
+            docIds,
+          });
+        } catch (error) {
+          if (!isMethodNotFoundError(error)) throw error;
+          // Older Haven host without the bulk RPC: sequential undeletes.
+          const changed: string[] = [];
+          const skipped: string[] = [];
+          for (const docId of new Set(docIds)) {
+            // Such a host answers the same for a document that is not deleted, so ask first.
+            const alive = await this.rpc.call("documents.get", { databaseId: this.databaseId, docId }).catch((failure) => {
+              if (failure instanceof Error && failure.name === "forbidden") return null;
+              throw failure;
+            });
+            const back =
+              !alive &&
+              (await this.rpc.call("documents.undelete", { databaseId: this.databaseId, docId }).catch((failure) => {
+                if (failure instanceof Error && /\bnot found\b/i.test(failure.message)) return false;
+                throw failure;
+              }));
+            (back ? changed : skipped).push(docId);
+          }
+          return { changed, skipped };
+        }
+      },
       requestPurge: async (docIds) =>
         await this.rpc.call("documents.requestPurge", {
           databaseId: this.databaseId,

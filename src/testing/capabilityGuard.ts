@@ -39,6 +39,7 @@ const DOCUMENT_REQUIREMENTS: Record<string, Requirement> = {
   delete: ["delete"],
   deleteMany: ["delete"],
   undelete: ["delete"],
+  undeleteMany: ["delete"],
   listHistory: ["history"],
   getAtHeads: ["history"],
   getAtRevision: ["history"],
