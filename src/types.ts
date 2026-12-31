@@ -2344,7 +2344,7 @@ export interface MindooDBAppShelfSnippet {
   markdown?: string;
   /** The app formats it was put on the shelf with. */
   offers?: MindooDBAppContentOffer[];
-  /** Pinned snippets stay on the shelf (text modules); others leave after seven days. */
+  /** Kept by the user on purpose (text modules). */
   pinned: boolean;
   /** The app it was put on the shelf from. */
   from?: MindooDBAppIncomingSender;
@@ -2362,7 +2362,7 @@ export type MindooDBAppShelfPutResult =
  * Haven's shelf ("Ablage"): files, texts and links the user puts aside from any
  * app (Haven's picker, `session.apps.send` to {@link MINDOODB_APP_SHELF_TARGET_ID},
  * or a "Put on shelf" menu item calling {@link put}), kept encrypted and synced
- * to the user's devices. Items leave after seven days unless the user pins them.
+ * to the user's devices. Items stay until the user removes them.
  * An app cannot list the shelf: it asks the user to pick, e.g. Mindoo Mail's
  * "Attach from shelf" or an editor's "Paste from shelf …".
  */

@@ -778,7 +778,7 @@ const result = await db.attachments.sendToApp(docId, attachment.fileName, { targ
 
 #### Haven's shelf ("Ablage")
 
-The shelf holds files, texts and links the user puts aside, to take them into another app later: attachments gathered from several apps for one mail, a document for a chat, a text snippet for a reply. Haven keeps it per identity in a personal database, encrypted and synced to the user's devices; items leave after seven days unless the user pins them (at most 100 items and 200 MB). Taken-off items are purged, not just deleted. Anything can go on it: Haven's send-to-app picker always offers it, and `session.apps.targets()` lists it as the target `MINDOODB_APP_SHELF_TARGET_ID` (`"haven:shelf"`). The user opens it from Haven's top bar.
+The shelf holds files, texts and links the user puts aside, to take them into another app later: attachments gathered from several apps for one mail, a document for a chat, a text snippet for a reply. Haven keeps it per identity in a personal database, encrypted and synced to the user's devices; they stay until the user removes them. A removed item goes to the shelf's trash, where the user can restore it for 30 days; then, or when the trash is emptied, it is purged, not just deleted. Anything can go on it: Haven's send-to-app picker always offers it, and `session.apps.targets()` lists it as the target `MINDOODB_APP_SHELF_TARGET_ID` (`"haven:shelf"`). The user opens it from Haven's top bar.
 
 An app cannot list the shelf. It asks the user to pick from it:
 
