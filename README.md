@@ -3508,7 +3508,7 @@ while (!(await navigator.updateView(50)).done);
 - Until `isComplete()`, rows are missing, and counts, totals and positions change. Mark such a list, and don't take a missing row for a deleted document. A root category that is not there yet has no entries.
 - `phase` is `"summary"` (reads the fields of documents), `"fulltext"` (reads their words, for views that search) or `"view"` (makes the rows). `processed` and `total` count the documents of that phase and go on over several calls.
 - Navigators of the same view share the work: whoever joins sees the progress of the run under way. A run ends when nobody waits for it any more, or when the app closes.
-- A step can take longer than asked: the time is looked at between groups of documents.
+- A step can take longer than asked: the time is looked at between groups of documents. Each step also ends with a write, so many short steps take longer in all than `refresh()`. Use them when the app has something of its own to do in between.
 - On a Haven without this, opening returns the complete view as before, without progress, and `asIs` is ignored. `isComplete()` is then `true`, and `updateView()` does everything in one call. A stopped call rejects at once, but such a Haven finishes the work.
 
 The expression language is fully declarative: apps define filter and column logic through a typed builder API that compiles to JSON-safe expression objects. No app-provided JavaScript runs inside the bridge host.
